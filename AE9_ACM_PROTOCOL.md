@@ -16,38 +16,7 @@ two CA0132 HDA codecs on the same PCI device:
 The ACM (Audio Control Module) is the external breakout box that provides the
 AE-9's premium analog outputs (headphone amp, DAC, volume knob, etc.).
 
-## What We Got Wrong Initially
-
-### Wrong assumption #1: MMIO I2C registers
-
-Early reverse engineering assumed the ACM was controlled via MMIO registers
-at offsets 0xC00-0xC0C within CA0132's BAR2 (mapped as `spec->mem_base`).
-
-**This was completely wrong.**
-
-- BAR2+0xC00 (CMD), BAR2+0xC04 (DATA), BAR2+0xC08 (FIFO), BAR2+0xC0C (STATUS)
-  are unrelated to ACM communication
-- Writing to STATUS (0xC0C) or CMD (0xC00) via devmem2 **crashes the PCI
-  device** and requires a full reboot
-- `writel()` via `pci_iomap` (inside the kernel driver) does not crash the
-  device, but the writes are silently ignored — the ACM never receives them
-- The AE-5 table (`ca0113_mmio_init_data_ae5`) writes to these registers as
-  part of its own init — these writes configure the AE-5 chip state but have
-  no effect on AE-9 ACM communication
-
-### Wrong assumption #2: ACM is on codec D2
-
-Initial testing with `hda-verb` on D2 appeared to show ACM responses.
-**This was incorrect.** D2 does not support vendor verbs at all.
-
-- D2 responds to basic HDA verbs (vendor ID = `0x11020011`) but returns
-  `0xbad0add` for all vendor-specific verbs (0x707, 0xf03, 0xf07)
-- This remains true even after codec reset (`0x7ff`) and CT extensions
-  enable (`0x70E 0x01`)
-- The driver skips D2 at probe: `if (codec->addr >= 2) return -ENODEV`
-- D2 likely has **no role** in ACM communication
-
-## The Real Protocol
+## Protocol
 
 ACM communication uses **HDA vendor verbs** on **codec D1, NID 0x15**.
 
