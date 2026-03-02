@@ -1,235 +1,116 @@
-# AE-9 ACM Protocol — Complete Documentation
+# Sound Blaster AE-9 — ACM Protocol Documentation
 
-> **Last updated:** 2026-03-01  
-> **Status:** ACM protocol confirmed, D2 reprobe via `snd_hda_codec_new` pending implementation
+## Discovery Date
 
----
+2026-02-28 (initial discovery)
+2026-03-01 (D2 architecture analysis, driver solution design)
 
-## Table of Contents
+## Background
 
-1. [Hardware Architecture](#1-hardware-architecture)
-2. [Discovery History](#2-discovery-history)
-3. [The D2 Probe Problem](#3-the-d2-probe-problem)
-4. [ACM Communication Protocol](#4-acm-communication-protocol)
-5. [Full Init Sequence](#5-full-init-sequence)
-6. [Driver Implementation Status](#6-driver-implementation-status)
-7. [Next Steps](#7-next-steps)
+The Creative Sound Blaster AE-9 (PCI ID 1102:0010, SSID 1102:0071) contains
+two CA0132 HDA codecs on the same PCI device:
 
----
+| Codec | HDA Address | SSID        | Role                           |
+|-------|-------------|-------------|--------------------------------|
+| D1    | addr=1      | 0x11020071  | Main CA0132 DSP codec          |
+| D2    | addr=2      | 0x11020072  | Secondary codec (ACM gateway)  |
 
-## 1. Hardware Architecture
+The ACM (Audio Control Module) is the external breakout box that provides the
+AE-9's premium analog outputs (headphone amp, DAC, volume knob, etc.).
 
-The Sound Blaster AE-9 exposes **two simultaneous CA0132 codecs** on the same HDA bus:
+## What We Got Wrong Initially
 
-```
-HDA Controller (snd_hda_intel, PCI 0000:25:00.0)
-│
-├── D1  addr=1  SSID=1102:0071  /dev/snd/hwC0D1
-│   ├── Primary CA0132 codec (DSP, EQ, effects)
-│   ├── NID 0x15 : WIDGET_CHIP_CTRL — DSP 8051 command interface
-│   │             verb 0x707 = write to DSP (shared with ACM channel!)
-│   └── BAR2 MMIO GPIO (0x320 / 0x800)
-│         GPIO 4 = HPAMP_SHDNPin      (headphone amp power)
-│         GPIO 5 = ExternalDACReset_Pin (DAC board power)
-│
-└── D2  addr=2  SSID=1102:0072  /dev/snd/hwC0D2  (when accessible)
-    └── ACM board codec (external DAC breakout box)
-        └── NID 0x15 : ACM communication interface
-              verb 0x707 → write byte to ACM  (WRITE)
-              verb 0xf07 → read ACM response  (READ, full-duplex)
-              verb 0xf03 → read ACM status    (0x83 = ready)
-```
+### Wrong Assumption #1: MMIO I2C registers
 
-### Why two codecs?
+Early reverse engineering assumed the ACM was controlled via MMIO registers
+at offsets 0xC00-0xC0C within CA0132's BAR2 (mapped as `spec->mem_base`).
 
-The AE-9's external DAC board (ACM — Audio Control Module) contains its own
-CA0132 chip acting as a bridge between the HDA bus and the DAC hardware.
-D2 is the firmware interface to this board. All DAC routing, sample rate
-configuration, volume and output selection go through D2 NID 0x15.
+**This was completely wrong.**
 
----
+- BAR2+0xC00 (CMD), BAR2+0xC04 (DATA), BAR2+0xC08 (FIFO), BAR2+0xC0C (STATUS)
+  are unrelated to ACM communication on the AE-9
+- Writing to STATUS (0xC0C) via devmem2 crashes the PCI device
+- The AE-5 table (`ca0113_mmio_init_data_ae5`) writes to these registers as
+  part of its own I2C init — this sequence is NOT applicable to the AE-9
+- The `writel()` via `pci_iomap` does not crash the device but leaves the
+  I2C bus in a corrupted state
 
-## 2. Discovery History
+### Wrong Assumption #2: ACM is exclusively on D2
 
-### What we got wrong initially
+Initial testing used `hda-verb /dev/snd/hwC0D2` and concluded ACM was
+"on D2". In reality, the verbs 0x707/0xf07 (`VENDOR_CHIPIO_8051_DATA_WRITE`
+/ `VENDOR_CHIPIO_8051_DATA_READ`) are **standard CA0132 vendor verbs** on
+NID 0x15 (`WIDGET_CHIP_CTRL`). They work on **both D1 and D2**.
 
-Early attempts assumed the ACM communicated via **MMIO registers at BAR2
-offsets 0xC00–0xC0C** (I2C-like interface). This was wrong and caused:
-- PCI crashes when writing to 0xC0C (STATUS register, read-only on AE-9)
-- No ACM response whatsoever
+The key distinction is:
+- On **D1**, verb 0x707 is **shared** with the DSP 8051 firmware communication
+  (used by `init_verbs0`, `chipio_write`, etc.). Sending ACM bytes on D1
+  during or before DSP init causes conflicts.
+- On **D2**, verb 0x707 reaches the ACM directly because D2 has no DSP loaded.
 
-The MMIO BAR2 on the AE-9 is used **only** for:
-- GPIO control: `0x320` / `0x800`
-- MMIO init sequence: `0x01c` / `0x20c` (value `0x00880480`, not `0x00880680` like AE-5)
+**Current understanding**: ACM communication should go through D2's NID 0x15
+to avoid any conflict with D1's DSP 8051 communication channel.
 
-### The breakthrough (2026-02-28)
+## The D2 Boot Problem
 
-Testing with `hda-verb` on `/dev/snd/hwC0D2` revealed the real protocol:
+### The core issue
 
-```bash
-# D2 NID 0x15 returns 0x83 = ACM ready (after DSP init on D1)
-sudo hda-verb /dev/snd/hwC0D2 0x15 0xf03 0x00
-# value = 0x83
+At boot, `snd_hda_intel` (the HDA bus controller driver) tries to enumerate
+all codecs. D2 requires D1's DSP to be running to respond properly to
+enumeration. Since D1's DSP isn't loaded yet during bus enumeration, D2
+either:
+- Fails to respond → `snd_hda_intel` logs `Codec #2 probe error; disabling it`
+- Responds minimally but without CT extensions
 
-# Sending bytes via 0x707 produces immediate responses via 0xf07
-sudo hda-verb /dev/snd/hwC0D2 0x15 0x707 0x54
-sudo hda-verb /dev/snd/hwC0D2 0x15 0xf07 0x00
-# value = 0x90   ← ACM responded!
-```
-
-**Conclusion:** The ACM communicates entirely via **HDA vendor verbs on D2
-NID 0x15**. No MMIO, no I2C, no USB. Pure HDA.
-
----
-
-## 3. The D2 Probe Problem
-
-### Root cause
-
-The HDA controller enumerates all codecs at boot before any codec driver
-loads. D2 requires D1's DSP to be running before it responds to HDA commands.
-At boot, D1's DSP is not yet loaded → D2 times out → controller marks it
-as failed:
+### Timeline
 
 ```
-[  6.594s] snd_hda_intel 0000:25:00.0: Codec #2 probe error; disabling it...
-[  6.618s] snd_hda_codec_ca0132: loading out-of-tree module...
-[  7.335s] ca0132 DSP downloaded and running
+t=0.000s  snd_hda_intel loads, scans bus
+t=0.001s  D1 (addr=1) responds to vendor ID read → codec created
+t=0.002s  D2 (addr=2) responds to vendor ID read → codec created
+t=4.500s  ca0132 driver matches D1 → full probe (DSP download starts)
+t=4.600s  ca0132 driver matches D2 → currently returns -ENODEV (skip)
+t=5.200s  D1 DSP fully loaded and running
+t=5.500s  D1 ae9_setup_defaults() runs (GPIO, MMIO, effects)
 ```
 
-D2 is disabled **24ms before our driver even loads**, and **1.7 seconds
-before the DSP is running**.
+D2 is created by `snd_hda_intel` and **does exist as a `struct hda_codec`
+in kernel memory**. This was confirmed in session 12: when we removed the
+D2 skip, D2 reached our `ca0132_codec_probe()` and failed with `-EBUSY`
+(BAR2 already mapped by D1).
 
-### Consequences
+### What happens if D2 is not claimed
 
-- No `hdaudioC0D2` device in `/sys/bus/hdaudio/devices/`
-- No `/dev/snd/hwC0D2` hwdep node
-- No `struct hda_codec` for D2 in `codec->bus->core.codec_list`
-- `snd_hdac_bus_exec_verb_unlocked(bus, 2, cmd, &res)` returns 0x00 silently
+If our driver returns `-ENODEV` for D2, the HDA bus may hand it to
+`snd_hda_codec_generic`, which causes `azx_single_send_cmd` spam as the
+generic driver tries to enumerate widgets on an uninitialized codec.
 
-### What does NOT work
+## The Real Protocol
 
-| Approach | Why it fails |
-|----------|-------------|
-| `return -ENODEV` for D2 in probe | Hands D2 to `snd_hda_codec_generic` → bus spam |
-| `snd_hda_codec_read/write(d2, ...)` | No `struct hda_codec` for D2 |
-| `snd_hdac_bus_exec_verb_unlocked(bus, 2, ...)` | D2 disabled, verbs never reach hardware |
-| `snd_hda_intel.probe_only=1` kernel param | Works but requires grub edit, not mainlinable |
-| Walking `codec_list` to find D2 | D2 not in list |
+### Verb definitions
 
-### The correct mainlinable solution
+ACM communication uses standard CA0132 vendor verbs on NID 0x15:
 
-Use `snd_hda_codec_new()` (exported as `EXPORT_SYMBOL_GPL`, confirmed in
-`Module.symvers` for kernel 6.17.0-14-generic) from within our driver,
-**after the DSP is running**, to force-create a `struct hda_codec` for D2:
+| Verb   | Define Name                         | Direction | Description               |
+|--------|-------------------------------------|-----------|---------------------------|
+| 0x707  | VENDOR_CHIPIO_8051_DATA_WRITE       | WRITE     | Send one byte to ACM      |
+| 0xf07  | VENDOR_CHIPIO_8051_DATA_READ        | READ      | Read ACM response byte    |
+| 0xf08  | —                                   | READ      | Mirror of 0xf07           |
+| 0xf03  | —                                   | READ      | ACM/codec general status  |
 
-```c
-/* After ca0132_download_dsp() succeeds, in delayed_work: */
-struct hda_codec *d2;
-int err = snd_hda_codec_new(codec->bus, codec->bus->card, 2, &d2);
-if (!err)
-    snd_hda_codec_write(d2, AE9_ACM_NID, 0, AE9_ACM_VERB_WRITE, byte);
-```
+### Status Values (0xf03)
 
-This is the standard kernel mechanism for late-appearing codecs and is
-appropriate for mainline submission.
+| Value  | Meaning          |
+|--------|------------------|
+| 0x83   | ACM ready/idle   |
+| 0x01   | D1 after DSP load (normal) |
 
----
+### Protocol Behavior
 
-## 4. ACM Communication Protocol
+The protocol is **full-duplex SPI-like**: every byte written via `0x707`
+produces an immediate response readable via `0xf07`.
 
-### Verb map (D2, NID 0x15)
-
-| Verb    | Direction | Meaning |
-|---------|-----------|---------|
-| `0x707` | WRITE     | Send one byte to ACM |
-| `0xf07` | READ      | Read ACM response byte (call after each 0x707) |
-| `0xf03` | READ      | ACM general status |
-| `0xf08` | READ      | Mirror of 0xf07 in some states |
-
-### Status values
-
-| Value  | Meaning |
-|--------|---------|
-| `0x00` | ACM not initialized (before init sequence) |
-| `0x33` | Partial init (DSP running but ACM init incomplete) |
-| `0x83` | ACM ready and operational |
-
-### Protocol characteristics
-
-- **Full-duplex SPI-like**: every byte written via `0x707` produces an
-  immediate response readable via `0xf07`
-- **No explicit flow control**: send next byte immediately after reading response
-- **Stateful**: sequences must be sent in order; partial sequences leave ACM
-  in undefined state
-- **Status persistent**: `0xf03` stays at `0x83` throughout normal operation
-
-### Critical timing constraint
-
-ACM init **must happen after** `ca0132_download_dsp()` completes. The verb
-`0x707` is shared between the DSP 8051 interface (on D1 NID 0x15) and the ACM
-interface (on D2 NID 0x15). Sending ACM verbs during DSP init causes probe
-error spam:
-
-```
-out of range cmd 1:15:707:xxxxxxxx
-```
-
-**Recommended:** schedule ACM init via `schedule_delayed_work()` with a 5-second
-delay after DSP boot confirmation.
-
----
-
-## 5. Full Init Sequence
-
-Derived from Windows USB protocol capture, confirmed working via `hda-verb`
-testing on real hardware (2026-02-28).
-
-All bytes sent via verb `0x707` on **D2 NID 0x15**. Read response via `0xf07`
-after each byte (responses not shown here for brevity).
-
-```c
-/* Phase 1: Reset ACM */
-{0x81, 0x00}
-/* delay 2ms */
-
-/* Phase 2: Handshake + config + encryption key */
-hs_fwd: {0x54, 0x04, 0x41, 0x63, 0x6d, 0x31}
-hs_rev: {0x54, 0x04, 0x31, 0x6d, 0x63, 0x41}
-cfg:    {0xd5, 0x03, 0x00, 0x20, 0x04}
-stchk:  {0x54, 0x04, 0x11, 0x11, 0x11, 0x11}
-hs_fwd: {0x54, 0x04, 0x41, 0x63, 0x6d, 0x31}
-hs_rev: {0x54, 0x04, 0x31, 0x6d, 0x63, 0x41}
-key:    {0x55, 0x07, 0x00, 0x20, 0x04, 0xde, 0xc0, 0xad, 0xde}
-stchk:  {0x54, 0x04, 0x11, 0x11, 0x11, 0x11}
-/* delay 5-10ms */
-
-/* Phase 3: Audio routing config */
-gpio1:  {0x03, 0x03, 0x05, 0x03, 0x03}
-sr48:   {0x32, 0x03, 0x02, 0xb8, 0x0b}   /* 48 kHz */
-vol:    {0x43, 0x04, 0x64, 0x00, 0xf4, 0x01}
-sr96:   {0x32, 0x03, 0x01, 0x88, 0x13}   /* 96 kHz */
-ch:     {0x05, 0x03, 0x02, 0x01, 0x00}
-unmute: {0x22, 0x02, 0x01, 0x00}
-mute2:  {0x22, 0x02, 0x02, 0x01}
-gpio2:  {0x03, 0x03, 0x02, 0x00, 0x40}
-
-/* Phase 4: Identification + output routing */
-name:   {0x11, 0x09, 0x41, 0x45, 0x2d, 0x39, 0x00, 0x00, 0x00, 0x00, 0x00}
-pwr:    {0x21, 0x03, 0x02, 0x00, 0x00}
-out1:   {0x83, 0x01, 0x02}
-out2:   {0x83, 0x01, 0x07}
-reset:  {0x81, 0x00}
-/* delay 2ms */
-hs_fwd, hs_rev, cfg, stchk
-query:  {0xc2, 0x00}
-insel:  {0x85, 0x01, 0x02}
-dac1:   {0xb1, 0x01, 0x01}
-dac2:   {0xb1, 0x01, 0x02}
-dac3:   {0xb1, 0x01, 0x03}
-```
-
-### Expected responses during hs_fwd (confirmed on hardware)
+Example — handshake forward sequence `{0x54, 0x04, 0x41, 0x63, 0x6d, 0x31}`:
 
 ```
 sent=0x54 → f07=0x90
@@ -240,87 +121,160 @@ sent=0x6d → f07=0xf6
 sent=0x31 → f07=0x22
 ```
 
-After full init: `0xf03 = 0x83` ✅
+The ACM responds to each byte. The response values vary by sequence context.
 
----
+### Complete ACM Init Sequence
 
-## 6. Driver Implementation Status
+29 transactions, derived from Windows driver capture
+(`ae9_init_unique_transactions.txt`):
 
-### Working ✅
+| #  | Name          | Data                                             | Purpose                |
+|----|---------------|--------------------------------------------------|------------------------|
+| 1  | bus_init      | (special MMIO preamble — see note)               | I2C bus initialization |
+| 2  | handshake_fwd | {0x54, 0x04, 0x41, 0x63, 0x6d, 0x31}            | "Acm1" forward         |
+| 3  | handshake_rev | {0x54, 0x04, 0x31, 0x6d, 0x63, 0x41}            | "1mcA" reverse         |
+| 4  | cfg           | {0xd5, 0x03, 0x00, 0x20, 0x04}                  | Configuration          |
+| 5  | stchk         | {0x54, 0x04, 0x11, 0x11, 0x11, 0x11}            | Status check           |
+| 6  | key           | {0x55, 0x07, 0x00, 0x20, 0x04, 0xde, 0xc0, 0xad, 0xde} | Auth key (0xDEADC0DE) |
+| 7  | gpio1         | {0x03, 0x03, 0x05, 0x03, 0x03}                  | GPIO setup             |
+| 8  | sr48          | {0x32, 0x03, 0x02, 0xb8, 0x0b}                  | 48kHz sample rate      |
+| 9  | vol           | {0x43, 0x04, 0x64, 0x00, 0xf4, 0x01}            | Volume setting         |
+| 10 | sr96          | {0x32, 0x03, 0x01, 0x88, 0x13}                  | 96kHz sample rate      |
+| 11 | ch            | {0x05, 0x03, 0x02, 0x01, 0x00}                  | Channel config         |
+| 12 | unmute1       | {0x22, 0x02, 0x01, 0x00}                        | Unmute output 1        |
+| 13 | mute2         | {0x22, 0x02, 0x02, 0x01}                        | Mute output 2          |
+| 14 | gpio2         | {0x03, 0x03, 0x02, 0x00, 0x40}                  | GPIO config 2          |
+| 15 | name          | {0x11, 0x09, 0x41, 0x45, 0x2d, 0x39, ...}       | "AE-9" identification  |
+| 16 | pwr           | {0x21, 0x03, 0x02, 0x00, 0x00}                  | Power management       |
+| 17 | out1          | {0x83, 0x01, 0x02}                               | Output routing 1       |
+| 18 | out2          | {0x83, 0x01, 0x07}                               | Output routing 2       |
+| 19 | reset2        | {0x81, 0x00}                                     | Second reset           |
+| 20 | hs_fwd2       | (same as #2)                                     | Re-handshake           |
+| 21 | hs_rev2       | (same as #3)                                     | Re-handshake           |
+| 22 | cfg2          | (same as #4)                                     | Re-configure           |
+| 23 | stchk2        | (same as #5)                                     | Re-check               |
+| 24 | query         | {0xc2, 0x00}                                     | Query ACM              |
+| 25 | insel         | {0x85, 0x01, 0x02}                               | Input selection        |
+| 26 | dac1          | {0xb1, 0x01, 0x01}                               | DAC channel 1          |
+| 27 | dac2          | {0xb1, 0x01, 0x02}                               | DAC channel 2          |
+| 28 | dac3          | {0xb1, 0x01, 0x03}                               | DAC channel 3          |
+| 29 | (end)         | —                                                | Sequence complete      |
 
-- D1 DSP download and boot (`ca0132 DSP downloaded and running`)
-- GPIO 4+5 activation via BAR2 MMIO (DAC power + HP amp)
-- MMIO init with AE-9-specific value `0x00880480` (vs `0x00880680` on AE-5)
-- PLL: `chipio_8051_write_pll_pmu(codec, 0x44, 0xc8)`
-- `delayed_work` fires correctly 5s after GPIO activation
-- Boot stable and fast (~7s to desktop), no bus spam
-- Stub probe for D2 prevents `snd_hda_codec_generic` from polluting the bus
-- Audio outputs visible in PulseAudio/PipeWire
+**Note on TX #1**: The Windows capture shows MMIO register writes for
+TX #1 (I2C_STATUS, I2C_CMD, I2C_DATA reads/writes). This was the original
+I2C bus init via BAR offsets 0xC00-0xC0C. For the HDA verb implementation,
+TX #1 is replaced by a simple ACM status check (`0xf03` → expect `0x83`).
+Transactions 2-28 are sent as HDA verb sequences.
 
-### Blocked ❌
+### Other Interesting Verbs on D2/0x15
 
-- ACM init: D2 unreachable (disabled by HDA controller before driver loads)
-- DAC board: screen off, relay never fires, no audio through external DAC
+| Verb   | Value      | Notes                          |
+|--------|------------|--------------------------------|
+| 0xf03  | 0x83       | ACM status (ready)             |
+| 0xf07  | variable   | Last ACM response byte         |
+| 0xf08  | variable   | Mirror of f07                  |
+| 0xf09  | 0xda       | Unknown, non-zero              |
+| 0xf0d  | 0x93fa     | Possibly firmware version      |
+| 0xf0e  | 0x93fa     | Mirror of f0d                  |
+| 0xf0f  | 0x1c31fd9  | Possibly firmware build ID     |
+| 0xf17  | 0x17       | Unknown                        |
+| 0xf18  | 0x10       | Unknown                        |
+| 0xf19  | 0x03       | Unknown                        |
+| 0xf1f  | 0x2057     | Possibly product ID            |
 
-### Boot timeline (current state)
+### D2 Node 0x16
 
-```
-t=6.594s  HDA controller: "Codec #2 probe error; disabling it"
-t=6.618s  ca0132 module loads
-t=6.699s  ca0132_codec_probe(D1) → full AE-9 init path
-t=6.699s  ca0132_codec_probe(D2) → stub (spec=NULL, return 0)
-t=7.335s  DSP downloaded and running
-t=7.335s  ae9_setup_defaults() → GPIO 4+5 set
-t=8.825s  schedule_delayed_work(&ae9_acm_work, 5s)
-t=14.18s  ae9_acm_delayed() fires
-t=14.23s  ae9_acm_init() → FAILS (D2 disabled, verbs return 0x00)
-```
+Also has `Unsolicited: tag=03, enabled=1` — may receive async ACM events.
 
----
+- `0xf08 = 0x83` (same as D2/0x15/0xf03)
+- Purpose not yet determined
 
-## 7. Next Steps
+## Driver Architecture: D2 Claim Strategy
 
-### Implement D2 reprobe via `snd_hda_codec_new()`
+### Chosen approach: Option A — Minimal D2 claim
 
-`snd_hda_codec_new` is exported (`EXPORT_SYMBOL_GPL`) and available in
-kernel 6.17. The plan for `ae9_acm_init()`:
+Instead of skipping D2 (`return -ENODEV`), the driver **claims D2 with
+minimal initialization**:
+
+1. `ca0132_codec_probe()` detects `addr >= 2 && subsystem_device == 0x0071`
+2. Allocates a minimal `ca0132_spec` with `is_d2_acm_only = true`
+3. Returns 0 — D2 is now owned by our driver (prevents generic driver spam)
+4. No DSP download, no BAR2 map, no mixer controls for D2
+
+From D1's `ae9_setup_defaults()`, after DSP boot + GPIO setup:
+1. `schedule_delayed_work(3 seconds)` triggers `ae9_acm_delayed_init()`
+2. Helper `ae9_find_d2_codec()` walks `bus->codec_list` to find D2
+3. `ae9_acm_init()` sends the full ACM sequence via
+   `snd_hda_codec_write(d2, 0x15, 0, 0x707, byte)`
+
+### Why not `snd_hda_codec_new()`?
+
+`snd_hda_codec_new()` is exported GPL and could re-create D2, but it's
+unnecessary: D2 already exists (created by `snd_hda_intel` at bus enum).
+Re-creating risks double-registration and lifecycle issues.
+
+### Why not raw bus verbs?
+
+`snd_hdac_bus_exec_verb_unlocked()` bypasses the codec abstraction entirely.
+Testing showed it returns 0x00 silently. It's also not acceptable for
+mainline submission.
+
+### Key API for ACM communication
 
 ```c
-static int ae9_acm_init(struct hda_codec *codec)
-{
-    struct hda_codec *d2 = NULL;
-    int err;
+/* Send one byte to ACM via D2 */
+snd_hda_codec_write(d2_codec, 0x15, 0,
+                    VENDOR_CHIPIO_8051_DATA_WRITE, byte);
 
-    /* Re-create D2 codec struct — it was disabled at boot because
-     * the DSP was not yet running during initial codec enumeration.
-     * Now that DSP is up, D2 will respond correctly. */
-    err = snd_hda_codec_new(codec->bus, codec->bus->card, 2, &d2);
-    if (err < 0) {
-        codec_warn(codec, "AE-9: failed to create D2 codec: %d\n", err);
-        return err;
-    }
+/* Read ACM response */
+val = snd_hda_codec_read(d2_codec, 0x15, 0,
+                         VENDOR_CHIPIO_8051_DATA_READ, 0);
 
-    /* Verify ACM is alive */
-    status = snd_hda_codec_read(d2, AE9_ACM_NID, 0,
-                                AE9_ACM_VERB_STATUS, 0);
-    /* ... send full init sequence ... */
-}
+/* Read ACM status */
+status = snd_hda_codec_read(d2_codec, 0x15, 0, 0xf03, 0);
 ```
 
-### Mainline submission checklist
+### Critical timing constraint
 
-- [ ] Implement D2 reprobe via `snd_hda_codec_new()`
-- [ ] Confirm `0xf03 = 0x83` after ACM init
-- [ ] Confirm DAC board powers on (screen + relay)
-- [ ] Confirm audio output through external DAC
-- [ ] Test no regression on AE-5, AE-7, ZxR, SBZ
-- [ ] Replace debug `pr_err` / `codec_info` with `codec_dbg`
-- [ ] Write commit messages per kernel contribution guidelines
-- [ ] Submit to `alsa-devel` mailing list
+ACM init MUST happen AFTER D1's DSP is fully loaded. Verb 0x707 on D1's
+NID 0x15 is used by both DSP 8051 communication and (potentially) ACM.
+The `delayed_work` with 3-second delay ensures DSP setup is complete before
+ACM sequences begin on D2.
 
-### References
+## MMIO Register Map (BAR2, spec->mem_base)
 
-- Connor McAdams (Conmanx360) patches 0001–0010 — AE-5/AE-7 support, mainlined Linux 5.10
-- `oem19.inf` — Creative official INF, GPIO pin assignments
-- `ae9_init_unique_transactions.txt` — Windows init sequence reference
-- `ae9_analysis_report.txt` — Full protocol analysis (849 KB)
+These are the CORRECT MMIO registers actually used by the driver:
+
+| Offset | Purpose               | Notes                           |
+|--------|-----------------------|---------------------------------|
+| 0x01c  | PLL/clock control     | AE-9: 0x00880480 (not 0x680)   |
+| 0x20c  | DSP command register  | AE-9 uses 0x00800001            |
+| 0x204  | DSP status            | Read during init                |
+| 0x320  | GPIO pin control      | ca0113_mmio_gpio_set()          |
+| 0x800  | MMIO command group    | ca0113_mmio_command_set()       |
+| 0x804  | MMIO command target   | ca0113_mmio_command_set()       |
+| 0x830  | Analog control        | Written during init             |
+| 0x86c  | Analog status         | Written during init             |
+| 0xC00  | (**NOT** I2C CMD)     | Do not write — not ACM on AE-9  |
+| 0xC04  | (**NOT** I2C DATA)    | Do not write — not ACM on AE-9  |
+| 0xC08  | (**NOT** I2C FIFO)    | Reads 0x01 always               |
+| 0xC0C  | (**NOT** I2C STATUS)  | **Writing crashes PCI bus**     |
+
+## GPIO Pin Map
+
+| Pin | Function              | Set by                    |
+|-----|-----------------------|---------------------------|
+| 0   | Unknown               | ae9_setup_defaults (false)|
+| 1   | Unknown               | ae9_post_dsp_asi (false)  |
+| 2   | Unknown               | ae9_post_dsp_asi (false)  |
+| 3   | Output select (spk/hp)| ae9_post_dsp_asi + output |
+| 4   | HPAMP_SHDN_Pin        | ae9_setup_defaults (true) |
+| 5   | ExternalDACReset_Pin  | ae9_setup_defaults (true) |
+
+Source: oem19.inf (Creative's official driver INF file)
+
+## References
+
+- Connor McAdams AE-5/AE-7 patches (mainlined Linux 5.10):
+- `ae9_init_unique_transactions.txt` — Windows driver USB capture (29 unique TX)
+- `oem19.inf` — Creative's official Windows driver INF file (GPIO definitions)
