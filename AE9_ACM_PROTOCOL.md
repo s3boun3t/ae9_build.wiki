@@ -1,8 +1,8 @@
 # AE-9 ACM Protocol — Linux Driver Implementation
 
-**Last updated:** 2026-03-06  
-**Status:** ✅ ACM board initializes successfully — DAC display lights up,
-audio output confirmed working. Volume knob and headphone output pending.
+**Last updated:** 2026-03-15  
+**Status:** ✅ ACM board initializes, DAC display active, DSP unmuté.
+Audio output pipeline complete. ES9038 DAC silent — root cause under investigation.
 
 ---
 
@@ -17,10 +17,13 @@ CA0132 HDA codecs on a single PCI device:
 | D2    | 2        | 1102:0072  | ACM board interface (diagnostic only) |
 
 The **ACM** (Audio Control Module) is the external breakout box providing:
-- CS43198 DAC with premium analog outputs
+- **ESS ES9038Q2M DAC** (NOT CS43198 — confirmed from hardware)
 - Headphone amplifier (relay-switched)
 - Front-panel volume knob with illuminated ring
 - Front-panel display (shows volume level, e.g. "-15.0")
+
+> ⚠️ **DAC correction:** Earlier documentation listed CS43198. The actual DAC
+> chip is the **ESS ES9038Q2M**. This affects automute behavior and register map.
 
 ---
 
@@ -28,53 +31,42 @@ The **ACM** (Audio Control Module) is the external breakout box providing:
 
 All ACM communication uses **BAR2** (`pci_iomap(..., 2, ...)` =
 `spec->mem_base`), mapped at physical address `0xfc504000`.
+**BAR0** = `0xfc500000` (HDA controller registers).
 
-### I2C controller registers (all R/W — confirmed writable)
+### I2C controller registers (BAR2)
 
 | Offset | Name           | Role |
 |--------|----------------|------|
 | 0xc00  | I2C_CMD        | Command bytes, packet data |
 | 0xc04  | I2C_DATA       | Data trigger register |
-| 0xc08  | I2C_FIFO       | TX FIFO — writable; read between each write required |
+| 0xc08  | I2C_FIFO       | TX FIFO |
 | 0xc0c  | I2C_STATUS     | **Command register** — driver writes each state manually |
-| 0xc14  | I2C_TXSTAT     | TX byte completion flag; poll for 0x41 after each CMD write |
-| 0xc7c  | ACM_PRESENCE   | 0x06 = ACM present/idle, 0x07 = byte in transit, 0x0f = byte complete |
-| 0x320  | I2C_GPIO_CTL   | Written 0x0105 once before first packet TX |
+| 0xc7c  | ACM_PRESENCE   | 0x06=idle, 0x07=busy, 0x0f=byte complete |
+| 0x320  | GPIO_CTL       | GPIO pin control (format: bit8=enable, bits3:0=pin) |
+| 0x100  | MMIO_CONFIG    | Init config register (0x0e→0x0c→0x08→0x00 during DSP init) |
+| 0x304  | PLL_CONFIG     | PLL ramp register (0x3f→0x7f→0xff during DSP init) |
 
-> ⚠️ **CRITICAL — I2C_STATUS is a COMMAND register:**  
-> `0xc0c` does NOT transition automatically. The driver writes each state
-> explicitly: `0x80` (reset-hold) → `0x00` (transition) → `0x03` (bus-ready).
-> After the 6-second MCU boot delay, the driver also writes `0x83` explicitly.
-> Confirmed from raw VFIO trace lines 68–114 and 63983–64000.
+### GPIO pins (BAR2+0x320)
 
-> ⚠️ **devmem2 danger:** Writing to these registers via `devmem2` while the
-> driver is loaded causes a PCI bus fault (device header → 0x7f, all reads
-> return 0xFFFFFFFF). Cold power-off required to recover. This is an ioremap
-> conflict, NOT proof the registers are read-only.
+| Value  | Pin | Effect |
+|--------|-----|--------|
+| 0x0105 | 5   | DAC board power ON (repeated watchdog ~500ms by Windows) |
+| 0x0104 | 4   | Headphone amp ON |
+| 0x0103 | 3   | GPIO 3 enable (during init, disabled before RUN) |
+| 0x0100 | 0   | GPIO 0 enable (during init) |
 
-### I2C_STATUS values
+> **Windows watchdog:** Windows re-écrit 0x0105 toutes les ~500ms pendant la
+> lecture. Notre driver ne fait pas ce watchdog actuellement.
 
-| Value | Meaning |
-|-------|---------|
-| 0x00  | Transition / idle (written by driver) |
-| 0x03  | Bus ready (written by driver) |
-| 0x80  | Reset-hold (written by driver) |
-| 0x83  | ACM MCU signaled ready (written by driver ~6s after TX #1) |
+### HDA stream descriptor (BAR0+0x100)
 
-### I2C_TXSTAT / ACM_PRESENCE byte-ack pattern
+| Value  | Meaning |
+|--------|---------|
+| 0x1e   | SD_CTL avec IOCE (bit2) — **stalle le DSP CA0132** |
+| 0x1a   | SD_CTL sans IOCE — DMA normal, 85ms/période |
 
-After each byte written to I2C_CMD, the controller signals completion:
-
-```
-poll 0xc14 + 0xc7c until c14=0x41 AND c7c=0x0f  → byte forwarded to I2C bus
-read 0xc00  → echoed byte (RX from ACM MCU)
-0xc7c returns 0x06 (idle) or 0x07 (busy) between bytes
-```
-
-> **Note:** In practice the ACM responds and the DAC initializes correctly
-> even when the `c14=0x41/c7c=0x0f` condition times out. The poll is a
-> best-effort synchronization from the Windows driver; the Linux driver
-> logs a warning and continues.
+> **IOCE fix:** `snd_hdac_stream_start()` écrit 0x1e inconditionnellement.
+> Notre hrtimer efface bit2 via `readb/writeb(sd_addr)` 1ms après le trigger.
 
 ---
 
@@ -82,113 +74,98 @@ read 0xc00  → echoed byte (RX from ACM MCU)
 
 ```
 t=0s    ca0132_mmio_init_ae5()
-          indices 0–22 + 36 executed (normal MMIO init)
-          indices 23–35 SKIPPED for AE-9 (I2C regs — done after GPIO)
+          indices 0-22 + 36 exécutés (MMIO init normal)
+          index 22 : write 0x880480 (dual-codec I2S clock routing AE-9)
+          indices 23-35 SKIPPÉS (I2C regs — fait après GPIO)
 
 t=+1s   ca0132_download_dsp()       D1 DSP running
 
 t=+2s   ae9_setup_defaults()
-          ca0113_mmio_gpio_set(5, true)  ← ACM board powered (GPIO5)
-          ca0113_mmio_gpio_set(4, true)  ← headphone amp on (GPIO4)
-          schedule_delayed_work(5s)
-
-t=+7s   ae9_acm_delayed_worker() fires
-          ae9_acm_bus_init() starts — TX #1
-
-t=+7s   ae9_acm_bus_init(): TX #1 executes (~1ms)
-          STATUS: 0x80 → 0x00 → 0x03 (written manually)
-          FIFO loaded, DATA=0x80 sent, GPIO pulse on 0x1c
-          msleep(7000)  ← wait for ACM MCU async boot
-
-t=+14s  ae9_acm_bus_init() resumes
-          STATUS=0x83 written by driver
-          CMD=0x0d, DATA=0x00 sent
-          STATUS reverted to 0x03
-          0x320 = 0x0105 written
-
-t=+14s  ae9_acm_init(): TX #2–#30 sent
-          DAC display lights up, shows "-15.0"
+          ae9_post_dsp_mmio_commands() — BAR2+0x100/0x304 I2S clock init
+          chipio stream 0x0c, 0x18, 0x05 configurés
+          ae9_post_dsp_asi_setup() — CONTROL_PARAM_ASI=0x0f
+          ca0113_mmio_gpio_set(5, true) ← GPIO5: DAC board power ON
+          ca0113_mmio_gpio_set(4, true) ← GPIO4: HP amp ON
+          msleep(3000)
+          ae9_acm_bus_init() + ae9_acm_init() (TX #1-#29)
+          ca0132_alt_select_out() ← dac2port=0xa1, SPEAKER_TUNING_MUTE=FLOAT_ZERO
 ```
 
 ---
 
-## TX #1 — Exact sequence (VFIO confirmed, lines 68–114)
+## DSP pipeline
 
-Source of truth: `ae9_mmio_capture.txt` (raw VFIO trace, 179 MB, 37103 MMIO
-operations, captured under QEMU/KVM + Windows 11 VM on Linux Mint).
+### ChipIO streams actifs pendant playback
 
-```
-READ  0xc7c         → 0x06   ACM presence check
-READ  0xc0c         → 0x00   observe initial state
-WRITE 0xc0c = 0x80           reset-hold
-READ  0xc0c         → 0x80   confirm (no auto-transition — NORMAL)
-WRITE 0xc00 = 0x30           clock divider / bus enable
-READ  0xc00         → 0x30
-WRITE 0xc04 = 0x00           data kick
-READ  0xc04         → 0x00
-READ  0xc0c         → 0x80   still reset-hold
-WRITE 0xc0c = 0x00           force transition to 0x00
-READ  0xc0c         → 0x00
-READ  0xc7c         → 0x06
-READ  0xc0c         → 0x00
-WRITE 0xc0c = 0x03           force bus-ready
-READ  0xc0c         → 0x03
-  (×3 confirm: READ 0xc7c / READ+WRITE 0xc0c=0x03)
-READ  0xc08         → 0x01   read FIFO before loading
-WRITE 0xc08 = 0x01  ; READ ×2 (returns 0xc1)
-WRITE 0xc08 = 0xf1  ; READ ×2
-WRITE 0xc08 = 0x01  ; READ ×2
-WRITE 0xc08 = 0xc7  ; READ ×2
-WRITE 0xc08 = 0xc1  ; READ ×1
-READ  0xc04         → 0x00
-WRITE 0xc04 = 0x80           commit FIFO — releases ACM MCU from reset
-READ  0xc04         → 0x80
-READ  0x01c         → 0x880480
-WRITE 0x01c = 0x480           GPIO pulse: clear bit 23
-READ  0x01c         → 0x480   (×2)
-WRITE 0x01c = 0x880480        GPIO restore
-READ  0x01c         → 0x880480
-```
+| Stream | src  | dst  | Ch | Description |
+|--------|------|------|----|-------------|
+| 0x0c   | 0x09 | 0x70 | 6  | DSP internal |
+| 0x11   | 0x40 | 0x10 | 1  | HDA DMA → DSP (Node 0x15, tag=5) |
+| 0x18   | 0x09 | 0xd0 | 6  | DSP → I2S → ES9038 |
+| 0x05   | 0x43 | 0x00 | 2  | HDA → DSP (inactif pendant lecture — normal) |
 
-### TX #2 preamble — 6.14 seconds later (VFIO lines 63983–64000)
+### Paramètres DSP pendant playback
 
 ```
-READ  0xc7c         → 0x06
-READ  0xc0c         → 0x03   (MCU still has NOT set this — still 0x03)
-WRITE 0xc0c = 0x83           driver writes 0x83 explicitly
-READ  0xc0c         → 0x83   confirm
-WRITE 0xc00 = 0x0d           reset command to MCU
-READ  0xc00
+dac2port     (0x0d) = 0xa1   headphone routing ✓
+ga16         (0x08) = 0x06   HP amp gain ✓
+ga10k        (0x09) = 0x06   HP amp gain ✓
+dualhp       (0x0c) = 0x02
+SPEAKER_TUNING_MUTE (0x96/0x3a) = FLOAT_ZERO  ← DSP démuté ✓
+0x80/0x04 = FLOAT_ONE  ← DSP bypass activé ✓
+```
+
+### ChipIO flags actifs
+
+C_MGR, DMA, TRACKER, ADC_B/C_96KHZ, DAC_96KHZ, **DSP_96KHZ**, SRC_CLOCK_196MHZ,
+SRC_RATE_96KHZ, DECODE_LOOP, ADC_B/C_HIGH_PASS, PORT_A_10KOHM_LOAD, **ASI_96KHZ**,
+DACS_CONTROL_PORTS, CONTROL_STOP_OK_ENABLE
+
+---
+
+## TX #1 — Exact sequence (VFIO confirmed)
+
+```
+READ  0xc7c → 0x06   ACM presence check
+READ  0xc0c → 0x00   observe initial state
+WRITE 0xc0c = 0x80   reset-hold
+WRITE 0xc00 = 0x30   clock divider
+WRITE 0xc04 = 0x00   data kick
+WRITE 0xc0c = 0x00   force transition
+WRITE 0xc0c = 0x03   force bus-ready
+WRITE 0xc08 = 0x01, 0xf1, 0x01, 0xc7, 0xc1   FIFO load
+WRITE 0xc04 = 0x80   commit FIFO
+WRITE 0x01c = 0x480  GPIO pulse: clear bit 23
+WRITE 0x01c = 0x880480  GPIO restore
+```
+
+### TX #2 preamble (~3s later for our driver)
+
+```
+WRITE 0xc0c = 0x83   driver writes 0x83 explicitly
+WRITE 0xc00 = 0x0d   reset command
 WRITE 0xc04 = 0x00
-READ  0xc04
-READ  0xc0c         → 0x83
-WRITE 0xc0c = 0x03           revert to ready
-READ  0xc0c         → 0x03
-WRITE 0x320 = 0x0105         I2C GPIO control, written once
+WRITE 0xc0c = 0x03   revert to ready
+WRITE 0x320 = 0x0105 GPIO5 enable
 ```
 
 ---
 
-## TX #2–#30 — ACM command packets
+## TX #2–#29 — ACM command packets
 
-### Packet format (per-byte ACK required)
+### Packet format
 
 ```
 WRITE CMD = 0xf0              start-of-packet
-  poll 0xc14/0xc7c until 0x41/0x0f, then READ CMD (RX echo)
-WRITE CMD = byte0 .. byteN    payload
-  (same poll + read after each byte)
-WRITE CMD = 0xf7              end-of-transaction (6083× in full capture)
-  (same poll + read)
+WRITE CMD = byte0..byteN      payload
+WRITE CMD = 0xf7              end-of-transaction
+usleep_range(500, 1000)
 ```
 
-The `0xc7c` value changes during transit: `0x06` (idle) → `0x07` (byte
-in transit) → `0x0f` (byte complete, CMD echo available) → `0x06` (idle).
+### Full packet table (VFIO verified, 100% match Windows)
 
-### Full packet table
-
-| TX  | Label     | Payload (between 0xf0 and 0xf7) |
-|-----|-----------|----------------------------------|
+| TX  | Label     | Payload |
+|-----|-----------|---------|
 | #2  | reset     | `81 00` |
 | #3  | hs_fwd    | `54 04 41 63 6d 31` |
 | #4  | hs_rev    | `54 04 31 6d 63 41` |
@@ -200,8 +177,8 @@ in transit) → `0x0f` (byte complete, CMD echo available) → `0x06` (idle).
 | #10 | vol       | `43 04 64 00 f4 01` |
 | #11 | sr96      | `32 03 01 88 13` |
 | #12 | ch        | `05 03 02 01 00` |
-| #13 | unmute    | `22 02 01 00` |
-| #14 | mute2     | `22 02 02 01` |
+| #13 | unmute    | `22 02 01 00` (ch1 unmute) |
+| #14 | mute2     | `22 02 02 01` (ch2 mute) |
 | #15 | gpio2     | `03 03 02 00 40` |
 | #16 | name      | `11 09 41 45 2d 39 00 00 00 00 00` ("AE-9") |
 | #17 | pwr       | `21 03 02 00 00` |
@@ -217,49 +194,39 @@ in transit) → `0x0f` (byte complete, CMD echo available) → `0x06` (idle).
 | #27 | label_24  | `11 09 2d 32 34 2e 35 00 00 00 00` ("-24.5") |
 | #28 | gpio3     | `03 03 02 40 40` |
 | #29 | label_15  | `11 09 2d 31 35 2e 30 00 00 00 00` ("-15.0") |
-| #30 | unmute2   | `22 02 01 01` |
+| #29+| unmute2   | `22 02 01 01` (tx_unmute2 — dernier paquet) |
+
+> **Note tx_unmute2 :** `22 02 01 01` = commande 0x22, ch=1, val=0x01.
+> Comparé à tx_unmute `22 02 01 00` (ch1, val=0x00 = unmute).
+> La valeur 0x01 ici semble être un état différent — pas un simple mute.
+> Windows envoie ça en dernier et ça fonctionne.
+
+---
+
+## Problème actuel : ES9038 silencieux
+
+Toute la chaîne numérique est fonctionnelle. Le silence vient de l'ES9038.
+
+### Hypothèses actives (priorité décroissante)
+
+| # | Hypothèse | Test |
+|---|-----------|------|
+| 1 | ES9038 en automute (signal I2S = zéros) | Envoyer paquet ACM pour désactiver automute (registre 0x04 bit 0) |
+| 2 | Signal DSP nul malgré MUTE=FLOAT_ZERO | Bypass DSP : router HDA directement vers DAC ports ChipIO |
+| 3 | BAR2+0x0100 Linux=0x700 vs Windows=0x000 | Impact sur clock I2S ? Tester write 0x000 avant playback |
+| 4 | Watchdog GPIO5 manquant | Windows ré-écrit 0x0105 toutes 500ms — implémenter dans driver |
+| 5 | Séquences BAR2+0x020c/0x0210 manquantes | Windows les envoie ~8Hz pendant lecture |
 
 ---
 
 ## D2 codec — diagnostic reads
 
-D2 (addr=2) is claimed with `is_d2_acm_only=true`. Not part of init path.
-The following HDA verbs can be read for diagnostics:
-
-| Verb  | Expected   | Description |
-|-------|------------|-------------|
-| 0xf07 | 0xd1       | Firmware constant |
-| 0xf0f | 0x01c31fd9 | Firmware build ID |
+D2 (addr=2) est claimed avec `is_d2_acm_only=true`.
 
 ```bash
-# Requires hda-verb package
-hda-verb /dev/snd/hwC0D2 0x15 0xf07 0
-hda-verb /dev/snd/hwC0D2 0x15 0xf0f 0
+hda-verb /dev/snd/hwC0D2 0x15 0xf07 0   # → 0xd1
+hda-verb /dev/snd/hwC0D2 0x15 0xf0f 0   # → 0x01c31fd9
 ```
-
----
-
-## GPIO — DAC power
-
-GPIO is controlled via `ca0113_mmio_gpio_set()` (BAR2 MMIO, offset `0x1c`).
-
-| GPIO | Pin name        | Value | Effect |
-|------|-----------------|-------|--------|
-| 5    | ExternalDACReset| true  | Power ACM board ON |
-| 4    | HPAMP_SHDN      | true  | Headphone amp ON |
-
-Normal value of `0x1c`: `0x880480`.  
-TX #1 GPIO pulse: `0x880480 → 0x480 → 0x880480` (bit 23 cleared/restored).
-
----
-
-## Why indices 23–35 are skipped in ca0132_mmio_init_ae5()
-
-The AE-5 MMIO init table indices 23–35 contain an early I2C sequence.
-For the AE-9 these are skipped because:
-1. GPIO 5 (ACM power) is not yet asserted at `ca0132_mmio_init_ae5()` time
-2. The ACM MCU cannot respond without power
-3. `ae9_acm_bus_init()` re-executes this sequence 7+ seconds later
 
 ---
 
@@ -267,31 +234,21 @@ For the AE-9 these are skipped because:
 
 | Hypothesis | Why wrong |
 |-----------|-----------|
-| STATUS (0xc0c) is read-only | devmem2 fault = ioremap conflict, not hardware protection |
-| STATUS transitions automatically | Driver writes each state explicitly |
-| STATUS=0x83 appears automatically after DATA=0x80 | It appears 6.14s later and is WRITTEN by driver |
-| FIFO loaded via CMD (0xc00) | FIFO loaded via 0xc08 directly |
-| Poll STATUS until 0x03 | STATUS is written, not polled |
-| 0xc14/0xc7c must reach 0x41/0x0f to proceed | Packets succeed even on poll timeout |
-
----
-
-## Pending / next steps
-
-- **Volume knob:** front-panel knob does not control system volume yet.
-  Requires reading knob encoder events from ACM and routing to ALSA mixer.
-- **Headphone output:** not exposed as separate ALSA device yet.
-- **Microphone input:** not exposed yet.
-- **Spam reduction:** `byte-ack timeout` warnings fill dmesg — consider
-  reducing to `codec_dbg` or removing the poll entirely.
-- **Init delay:** 7s `msleep` in `ae9_acm_bus_init()` adds ~14s to boot.
-  Could be replaced with a completion + interrupt or a shorter poll loop.
+| DAC chip = CS43198 | Hardware confirmed = ES9038Q2M |
+| STATUS (0xc0c) is read-only | devmem2 fault = ioremap conflict |
+| IOCE dans SD_CTL est normal | Stalle le DSP CA0132 — doit être effacé |
+| BAR2+0x0100=0x1e pendant playback Windows | C'était BAR0+0x100 lu par erreur |
+| runtime->no_period_wakeup supprime wakeups | Pas confirmé comme cause |
+| Paquets ACM incorrects | 100% identiques trace Windows — pas le problème |
+| DSP muté (SPEAKER_TUNING_MUTE) | Corrigé — unmute OK confirmé |
+| tick_count dans hrtimer callback | Bug (static local dans callback) — supprimé |
 
 ---
 
 ## References
 
-- `ae9_mmio_capture.txt` — VFIO trace, 179 MB, 37103 MMIO ops, 2026-02-25
-- `ae9_init_unique_transactions.txt` — extracted I2C transactions
+- `ae9_vfio_trace_sbx_session.log` — VFIO trace BAR0+BAR2 pendant Windows playback
+- `ae9_init_unique_transactions.txt` — transactions I2C extraites
+- ES9038Q2M datasheet — automute registres 0x04, 0x08, 0x09
 - Connor McAdams AE-5/AE-7 patches (mainlined Linux 5.10)
 - Project repo: https://github.com/s3boun3t/ae9_build
