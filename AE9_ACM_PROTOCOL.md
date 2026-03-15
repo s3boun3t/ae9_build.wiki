@@ -16,7 +16,7 @@ CA0132 HDA codecs on a single PCI device:
 | D2    | 2        | 1102:0072  | ACM board interface (diagnostic only) |
 
 The **ACM** (Audio Control Module) is the external breakout box providing:
-- **ESS ES9038Q2M DAC** (NOT CS43198 — confirmed from hardware)
+- **ESS ES9038Q2M DAC** 
 - Headphone amplifier (relay-switched)
 - Front-panel volume knob with illuminated ring
 - Front-panel display (shows volume level, e.g. "-15.0")
