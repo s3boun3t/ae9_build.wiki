@@ -1,8 +1,7 @@
 # AE-9 ACM Protocol — Linux Driver Implementation
 
-**Last updated:** 2026-03-15  
-**Status:** ✅ ACM board initializes, DAC display active, DSP unmuté.
-Audio output pipeline complete. ES9038 DAC silent — root cause under investigation.
+**Last updated:** 2026-03-15 (session 2 — ES9038 interface fully decoded)
+**Status:** 🔧 Pipeline complet. ES9038 toujours silencieux — rootcause I2S router 0x189000.
 
 ---
 
@@ -33,6 +32,10 @@ All ACM communication uses **BAR2** (`pci_iomap(..., 2, ...)` =
 `spec->mem_base`), mapped at physical address `0xfc504000`.
 **BAR0** = `0xfc500000` (HDA controller registers).
 
+> ⚠️ **Inversion BAR0/BAR2 confirmée:** dmesg BAR 0 = 0xfc504000, BAR 2 = 0xfc500000.
+> Le driver mappe BAR2 via `pci_iomap(..., 2, ...)` = `spec->mem_base`.
+> `/sys/bus/pci/devices/0000:25:00.0/resource2` est le bon fichier pour lire BAR2.
+
 ### I2C controller registers (BAR2)
 
 | Offset | Name           | Role |
@@ -46,27 +49,50 @@ All ACM communication uses **BAR2** (`pci_iomap(..., 2, ...)` =
 | 0x100  | MMIO_CONFIG    | Init config register (0x0e→0x0c→0x08→0x00 during DSP init) |
 | 0x304  | PLL_CONFIG     | PLL ramp register (0x3f→0x7f→0xff during DSP init) |
 
+### ES9038 command interface (BAR2) — NOUVEAU
+
+L'ES9038Q2M reçoit ses commandes via une interface MMIO distincte de l'I2C FIFO :
+
+| Offset | Role |
+|--------|------|
+| 0x804  | Adresse I2C codec (0x48=ES9038A, 0x49=ES9038B) |
+| 0x204  | Commande : `(data << 8) | reg` |
+| 0x20c  | Machine d'état : 0x800000=reset, 0x800005=write, 0x800004=end |
+| 0x210  | Sync bytes : 0x7e, 0x5a (requis avant chaque commande) |
+
+Fonction C : `ca0113_mmio_command_set(codec, addr_i2c, reg_es9038, data)`.
+
+#### Séquence keepalive (VFIO trace, ~16ms) — IMPLÉMENTÉ
+
+Windows envoie cette séquence toutes les ~16ms **pendant tout le playback** :
+```
+writel(0x0000007e, base + 0x210)   sync
+writel(0x0000005a, base + 0x210)   sync
+writel(0x00800005, base + 0x20c)   state=write
+writel(addr,       base + 0x804)   I2C addr
+writel(0x00800005, base + 0x20c)   state=write
+writel(cmd,        base + 0x204)   (data<<8)|reg
+writel(0x00800004, base + 0x20c)   state=end
+writel(0x00000000, base + 0x210)   reset sync
+```
+
+Notre `ae9_keepalive_callback()` envoie les sync bytes seulement — **les cmds
+ES9038 sont envoyées dans `pcm_prepare` uniquement** (4 commandes at-a-time).
+
 ### GPIO pins (BAR2+0x320)
 
 | Value  | Pin | Effect |
 |--------|-----|--------|
-| 0x0105 | 5   | DAC board power ON (repeated watchdog ~500ms by Windows) |
+| 0x0105 | 5   | DAC board power ON |
 | 0x0104 | 4   | Headphone amp ON |
-| 0x0103 | 3   | GPIO 3 enable (during init, disabled before RUN) |
-| 0x0100 | 0   | GPIO 0 enable (during init) |
-
-> **Windows watchdog:** Windows re-écrit 0x0105 toutes les ~500ms pendant la
-> lecture. Notre driver ne fait pas ce watchdog actuellement.
+| 0x0103 | 3   | GPIO 3 (init sequence) |
 
 ### HDA stream descriptor (BAR0+0x100)
 
 | Value  | Meaning |
 |--------|---------|
 | 0x1e   | SD_CTL avec IOCE (bit2) — **stalle le DSP CA0132** |
-| 0x1a   | SD_CTL sans IOCE — DMA normal, 85ms/période |
-
-> **IOCE fix:** `snd_hdac_stream_start()` écrit 0x1e inconditionnellement.
-> Notre hrtimer efface bit2 via `readb/writeb(sd_addr)` 1ms après le trigger.
+| 0x1a   | SD_CTL sans IOCE — DMA normal |
 
 ---
 
@@ -74,52 +100,134 @@ All ACM communication uses **BAR2** (`pci_iomap(..., 2, ...)` =
 
 ```
 t=0s    ca0132_mmio_init_ae5()
-          indices 0-22 + 36 exécutés (MMIO init normal)
-          index 22 : write 0x880480 (dual-codec I2S clock routing AE-9)
-          indices 23-35 SKIPPÉS (I2C regs — fait après GPIO)
+          index 21: write 0x800001 (AE-9/AE-7 spécifique)
+          indices 23-35 SKIPPÉS (I2C regs — init après GPIO)
 
 t=+1s   ca0132_download_dsp()       D1 DSP running
 
-t=+2s   ae9_setup_defaults()
-          ae9_post_dsp_mmio_commands() — BAR2+0x100/0x304 I2S clock init
-          chipio stream 0x0c, 0x18, 0x05 configurés
-          ae9_post_dsp_asi_setup() — CONTROL_PARAM_ASI=0x0f
-          ca0113_mmio_gpio_set(5, true) ← GPIO5: DAC board power ON
-          ca0113_mmio_gpio_set(4, true) ← GPIO4: HP amp ON
-          msleep(3000)
-          ae9_acm_bus_init() + ae9_acm_init() (TX #1-#29)
-          ca0132_alt_select_out() ← dac2port=0xa1, SPEAKER_TUNING_MUTE=FLOAT_ZERO
+t=+3s   ae9_setup_defaults()
+          1. ae9_post_dsp_mmio_commands()
+               ES9038A: 0x0d=0x00, 0x17=0x00, 0x19=0x00
+               vol: 0x11=0xff, 0x12=0xff, 0x13=0xff, 0x14=0x7f
+               0x1d=0x80  ← MUTED at end of this function
+          2. ca0132_alt_start_dsp_audio_streams()
+               stops 0x0c, free DMA channels, restart 0x0c + msleep(75)
+          3. ae9_post_dsp_asi_setup()
+               type2: 0x48, 0x07, 0x81  ← I2S 32-bit format ON
+               0x49, 0x0a, 0x07         ← DPLL B wide
+               0x48, 0x1d, 0x40         ← UNMUTE
+               ae9_post_dsp_stream_setup(true):
+                 src/dst 0x05 (0x43→0x00) et 0x18 (0x09→0xd0)
+                 0x48, 0x01, 0xc0        ← system enable
+                 0x48, 0x04, 0x00        ← automute OFF
+                 0x48, 0x1d, 0x40        ← UNMUTE
+                 0x48, 0x07, 0x81        ← I2S format ON
+                 chipio_write 0x189000..0x189028  ← I2S router entries
+               type2: 0x48, 0x07, 0x80  ← soft mute ON
+               ae9_post_dsp_stream_setup(false):
+                 0x48, 0x0f=0x37, 0x10=0x37
+               type2: 0x48, 0x07, 0x00  ← I2S FORMAT RESET
+          4. start stream 0x05
+          5. msleep(3000) + ae9_acm_bus_init() + ae9_acm_init() (TX#1-#29)
+          6. ca0132_alt_select_out() ← dac2port=0xa1, unmute DSP
+
+État final ES9038 après boot:
+  reg=0x07 = 0x00  (format reset — pcm_prepare doit le remettre à 0x81)
+  reg=0x1d = 0x40  (UNMUTED — ae9_post_dsp_asi_setup unmute survit)
 ```
 
 ---
 
 ## DSP pipeline
 
-### ChipIO streams actifs pendant playback
+### ChipIO streams pendant playback
 
-| Stream | src  | dst  | Ch | Description |
-|--------|------|------|----|-------------|
-| 0x0c   | 0x09 | 0x70 | 6  | DSP internal |
-| 0x11   | 0x40 | 0x10 | 1  | HDA DMA → DSP (Node 0x15, tag=5) |
-| 0x18   | 0x09 | 0xd0 | 6  | DSP → I2S → ES9038 |
-| 0x05   | 0x43 | 0x00 | 2  | HDA → DSP (inactif pendant lecture — normal) |
+| Stream | src  | dst  | Ch | État au boot | Description |
+|--------|------|------|----|-------------|-------------|
+| 0x0c   | 0x09 | 0x70 | 6  | actif       | DSP internal (DMA peut mourir et se redémarrer) |
+| 0x05   | 0x43 | 0x00 | 2  | actif       | HDA→DSP (NID 0x15, tag=5) — redémarré dans pcm_prepare |
+| 0x11   | 0x40 | 0x10 | 1  | actif       | HDA DMA→DSP (géré firmware) |
+| 0x18   | 0x09 | 0xd0 | 6  | actif       | DSP→I2S→ES9038 |
+
+> **Note critique streams 0x05 et 0x0c :** Ces deux streams deviennent inactifs
+> (control=0) entre le boot et le premier `pcm_prepare`. Le driver les redémarre
+> dans `ca0132_playback_pcm_prepare()` si inactifs. Quand 0x0c est redémarré,
+> les entrées ChipIO 0x189000-0x189028 doivent être réécrites.
+
+### ChipIO 0x189000 — I2S router entries
+
+Ces 5 writes configurent le path DSP→I2S→ES9038. Ils sont écrits au boot et
+**doivent être répliqués dans pcm_prepare si stream 0x0c est redémarré** :
+
+```c
+chipio_write_no_mutex(codec, 0x189000, 0x0001f101);
+chipio_write_no_mutex(codec, 0x189004, 0x0001f101);
+chipio_write_no_mutex(codec, 0x189008, 0x0001f101);
+chipio_write_no_mutex(codec, 0x189024, 0x00014004);
+chipio_write_no_mutex(codec, 0x189028, 0x0002000f);
+chipio_set_conn_rate_no_mutex(codec, 0xd0, SR_96_000);
+chipio_set_stream_channels(codec, 0x18, 6);
+```
 
 ### Paramètres DSP pendant playback
 
 ```
 dac2port     (0x0d) = 0xa1   headphone routing ✓
-ga16         (0x08) = 0x06   HP amp gain ✓
-ga10k        (0x09) = 0x06   HP amp gain ✓
-dualhp       (0x0c) = 0x02
 SPEAKER_TUNING_MUTE (0x96/0x3a) = FLOAT_ZERO  ← DSP démuté ✓
-0x80/0x04 = FLOAT_ONE  ← DSP bypass activé ✓
 ```
 
-### ChipIO flags actifs
+### ES9038Q2M — Séquence init playback (pcm_prepare)
 
-C_MGR, DMA, TRACKER, ADC_B/C_96KHZ, DAC_96KHZ, **DSP_96KHZ**, SRC_CLOCK_196MHZ,
-SRC_RATE_96KHZ, DECODE_LOOP, ADC_B/C_HIGH_PASS, PORT_A_10KOHM_LOAD, **ASI_96KHZ**,
-DACS_CONTROL_PORTS, CONTROL_STOP_OK_ENABLE
+```c
+/* 4 commandes envoyées à chaque pcm_prepare */
+ca0113_mmio_command_set(codec, 0x48, 0x07, 0x00);  // reset format
+ca0113_mmio_command_set(codec, 0x48, 0x07, 0x81);  // I2S 32-bit slave
+ca0113_mmio_command_set(codec, 0x49, 0x0a, 0x07);  // DPLL B wide
+ca0113_mmio_command_set(codec, 0x48, 0x1d, 0x40);  // UNMUTE
+```
+
+### ES9038Q2M — Init complète (boot, ae9_post_dsp_stream_setup)
+
+```c
+// Appelé via ae9_post_dsp_asi_setup → ae9_post_dsp_stream_setup(true)
+ca0113_mmio_command_set(codec, 0x48, 0x01, 0xc0);  // system enable
+ca0113_mmio_command_set(codec, 0x48, 0x0a, 0x02);  // DPLL A mode
+ca0113_mmio_command_set(codec, 0x48, 0x0b, 0x20);  // THD compensation
+ca0113_mmio_command_set(codec, 0x48, 0x04, 0x00);  // automute time=0 (off)
+ca0113_mmio_command_set(codec, 0x48, 0x08, 0xff);  // GPIO config
+ca0113_mmio_command_set(codec, 0x48, 0x1d, 0x40);  // UNMUTE
+ca0113_mmio_command_set(codec, 0x48, 0x0a, 0x06);  // DPLL A bandwidth
+ca0113_mmio_command_set(codec, 0x48, 0x0c, 0x5f);  // automute level
+ca0113_mmio_command_set(codec, 0x48, 0x0e, 0x8a);  // GPIO IIR
+ca0113_mmio_command_set(codec, 0x48, 0x07, 0x81);  // I2S 32-bit format ON
+// ES9038B (0x49) — 0x00=0xff, 0x01=0xff, 0x06=0xff, 0x07=0xff, 0x10=0x7f
+// vol: 0x48 0x11=0xff, 0x12=0xff, 0x13=0xff, 0x14=0x7f
+```
+
+---
+
+## pcm_prepare flow (driver)
+
+```
+1. snd_hda_codec_setup_stream(NID 0x02, tag=5, fmt=0x0047)
+   — direct verbs bypass cache (NID 0x15 AC_VERB_SET_CHANNEL_STREAMID + FORMAT)
+   — hstr->no_period_wakeup = 1  (SD_CTL=0x1a sans IOCE)
+
+2. Check+restart streams (chipio_mutex):
+   a. stream 0x05: si ctrl=0 → chipio_set_stream_control(0x05, 1)
+   b. stream 0x0c: si ctrl=0 →
+      - chipio_set_stream_channels(0x0c, 6)
+      - chipio_set_stream_control(0x0c, 1)
+      - chipio_write 0x189000..0x189028  ← re-route I2S
+      - chipio_set_conn_rate(0xd0, SR_96_000)
+      - chipio_set_stream_channels(0x18, 6)
+   c. si 0x0c était dead → msleep(75)  (8051 DMA setup time)
+
+3. Program ES9038 (4 cmds via ca0113_mmio_command_set, ~80ms total):
+   0x48 reg=0x07=0x00, 0x07=0x81, 0x49 reg=0x0a=0x07, 0x48 reg=0x1d=0x40
+
+4. ae9_period_timer_start() + ae9_keepalive_start()
+```
 
 ---
 
@@ -137,16 +245,6 @@ WRITE 0xc08 = 0x01, 0xf1, 0x01, 0xc7, 0xc1   FIFO load
 WRITE 0xc04 = 0x80   commit FIFO
 WRITE 0x01c = 0x480  GPIO pulse: clear bit 23
 WRITE 0x01c = 0x880480  GPIO restore
-```
-
-### TX #2 preamble (~3s later for our driver)
-
-```
-WRITE 0xc0c = 0x83   driver writes 0x83 explicitly
-WRITE 0xc00 = 0x0d   reset command
-WRITE 0xc04 = 0x00
-WRITE 0xc0c = 0x03   revert to ready
-WRITE 0x320 = 0x0105 GPIO5 enable
 ```
 
 ---
@@ -177,8 +275,8 @@ usleep_range(500, 1000)
 | #10 | vol       | `43 04 64 00 f4 01` |
 | #11 | sr96      | `32 03 01 88 13` |
 | #12 | ch        | `05 03 02 01 00` |
-| #13 | unmute    | `22 02 01 00` (ch1 unmute) |
-| #14 | mute2     | `22 02 02 01` (ch2 mute) |
+| #13 | unmute    | `22 02 01 00` |
+| #14 | mute2     | `22 02 02 01` |
 | #15 | gpio2     | `03 03 02 00 40` |
 | #16 | name      | `11 09 41 45 2d 39 00 00 00 00 00` ("AE-9") |
 | #17 | pwr       | `21 03 02 00 00` |
@@ -194,28 +292,40 @@ usleep_range(500, 1000)
 | #27 | label_24  | `11 09 2d 32 34 2e 35 00 00 00 00` ("-24.5") |
 | #28 | gpio3     | `03 03 02 40 40` |
 | #29 | label_15  | `11 09 2d 31 35 2e 30 00 00 00 00` ("-15.0") |
-| #29+| unmute2   | `22 02 01 01` (tx_unmute2 — dernier paquet) |
-
-> **Note tx_unmute2 :** `22 02 01 01` = commande 0x22, ch=1, val=0x01.
-> Comparé à tx_unmute `22 02 01 00` (ch1, val=0x00 = unmute).
-> La valeur 0x01 ici semble être un état différent — pas un simple mute.
-> Windows envoie ça en dernier et ça fonctionne.
+| #29+| unmute2   | `22 02 01 01` |
 
 ---
 
 ## Problème actuel : ES9038 silencieux
 
-Toute la chaîne numérique est fonctionnelle. Le silence vient de l'ES9038.
+### État confirmé (2026-03-15)
 
-### Hypothèses actives (priorité décroissante)
+- ✅ DSP téléchargé et en fonctionnement
+- ✅ ACM init : STATUS=0x03, PRESENCE=0x0f
+- ✅ GPIO 4+5 actifs
+- ✅ DMA hw_ptr avance (48kHz confirmé)
+- ✅ SD_CTL=0x1a (IOCE effacé par hrtimer)
+- ✅ Streams 0x05=1, 0x0c=1, 0x11=1, 0x18=1 pendant playback (fixes pcm_prepare)
+- ✅ ES9038 reçoit 4 commandes init via 0x804/0x204 à chaque playback
+- ✅ keepalive 16ms tourne (sync bytes envoyés)
+- ❌ **Silence total**
 
-| # | Hypothèse | Test |
-|---|-----------|------|
-| 1 | ES9038 en automute (signal I2S = zéros) | Envoyer paquet ACM pour désactiver automute (registre 0x04 bit 0) |
-| 2 | Signal DSP nul malgré MUTE=FLOAT_ZERO | Bypass DSP : router HDA directement vers DAC ports ChipIO |
-| 3 | BAR2+0x0100 Linux=0x700 vs Windows=0x000 | Impact sur clock I2S ? Tester write 0x000 avant playback |
-| 4 | Watchdog GPIO5 manquant | Windows ré-écrit 0x0105 toutes 500ms — implémenter dans driver |
-| 5 | Séquences BAR2+0x020c/0x0210 manquantes | Windows les envoie ~8Hz pendant lecture |
+### Hypothèses actives
+
+| # | Hypothèse | Priorité | Test |
+|---|-----------|----------|------|
+| 1 | **0x189000 router corrompus quand 0x0c redémarre** | 🔴 HAUTE | Fix implémenté — à tester |
+| 2 | msleep(75) manquant après restart 0x0c | 🟡 MOYENNE | Fix implémenté avec #1 |
+| 3 | ES9038 reg=0x07=0x00 (format reset) non ré-armé | 🟡 MOYENNE | Notre pcm_prepare envoie 0x07=0x81 — normalement OK |
+| 4 | DSP output = zéros (pipeline DSP brisé) | 🟡 MOYENNE | Bypasser le DSP ? |
+| 5 | Keepalive sans cmds ES9038 (0x804/0x204 manquants) | 🟠 BASSE | Windows envoie des cmds ES9038 dans keepalive aussi |
+
+### Piste de diagnostic suivante (si #1 ne résout pas)
+
+Lire les entrées 0x190000 audio router **avant et après** un restart 0x0c :
+```bash
+# Pendant playback, via hda-verb ou /dev/mem
+```
 
 ---
 
@@ -238,17 +348,19 @@ hda-verb /dev/snd/hwC0D2 0x15 0xf0f 0   # → 0x01c31fd9
 | STATUS (0xc0c) is read-only | devmem2 fault = ioremap conflict |
 | IOCE dans SD_CTL est normal | Stalle le DSP CA0132 — doit être effacé |
 | BAR2+0x0100=0x1e pendant playback Windows | C'était BAR0+0x100 lu par erreur |
-| runtime->no_period_wakeup supprime wakeups | Pas confirmé comme cause |
 | Paquets ACM incorrects | 100% identiques trace Windows — pas le problème |
 | DSP muté (SPEAKER_TUNING_MUTE) | Corrigé — unmute OK confirmé |
-| tick_count dans hrtimer callback | Bug (static local dans callback) — supprimé |
+| Stream 0x05 toujours inactif | Faux — actif au boot, mais meurt entre boot et playback. Fix: restart dans pcm_prepare |
+| Stream 0x0c toujours inactif | Faux — même cause. Fix: restart + re-écriture 0x189000 |
+| Keepalive 16ms = cause du silence | Non — le pipeline ChipIO est correct indépendamment |
+| 4 cmds ES9038 insuffisantes | L'init complète est dans ae9_post_dsp_stream_setup au boot. 4 cmds suffisent si état boot correct |
 
 ---
 
 ## References
 
-- `ae9_vfio_trace_sbx_session.log` — VFIO trace BAR0+BAR2 pendant Windows playback
+- `ae9_vfio_trace_sbx_session.log` — VFIO trace BAR0+BAR2 pendant Windows playback (15MB)
 - `ae9_init_unique_transactions.txt` — transactions I2C extraites
-- ES9038Q2M datasheet — automute registres 0x04, 0x08, 0x09
+- ES9038Q2M datasheet — registres: 0x01=system, 0x04=automute time, 0x07=input format, 0x1d=mute
 - Connor McAdams AE-5/AE-7 patches (mainlined Linux 5.10)
 - Project repo: https://github.com/s3boun3t/ae9_build
