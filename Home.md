@@ -19,4 +19,4 @@ Active investigation: CORB conn_rates manquants (session 22 mars).
 
 ## Resources
 - Repo: https://github.com/s3boun3t/ae9_build
-- Kernel: 6.17.0-14-generic (dev) / 6.18 xanmod (VM Windows)
+- Kernel: 6.17.0-19-generic (dev) / 6.19 xanmod (VM Windows)
