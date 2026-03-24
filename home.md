@@ -17,17 +17,17 @@ Native Linux support for the Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 11
 ### Architecture & Hardware
 | Page | Content |
 |------|---------|
-| [[AE9 ACM PROTOCOL|AE9_ACM_PROTOCOL.md]] | Hardware map, boot sequence, I2C protocol, CA0113 commands |
-| [[DSP & ChipIO Architecture]] | Quartet DSP, 8051, streams, DMA channels, audio router |
-| [[ES9038Q2M Register Map]] | DAC register reference, CA0113 command format |
+| [AE9 ACM PROTOCOL](AE9_ACM_PROTOCOL.md) | Hardware map, boot sequence, I2C protocol |
+| [DSP & ChipIO Architecture](DSP-&-ChipIO-Architecture) | Quartet DSP, 8051, streams, DMA channels |
+| [ES9038Q2M Register Map](ES9038Q2M-Register-Map) | DAC register reference, CA0113 commands |
 
 ### Analysis & Comparison
 | Page | Content |
 |------|---------|
-| [[Windows vs Linux Init Comparison|Windows_vs_Linux_Init_Comparison]] | CORB boot sequence differences, 3 critical gaps |
-| [[AE-9 CORB Verbs Analysis|AE-9_CORB_Verbs_Analysis]] | Windows Direct Mode CORB decode |
-| [[Creative oem19.inf Analysis]] | Pin configs, CodecConfig, UseSPDIFDAC, port mappings |
-| [[Analyse des fichiers driver Creative|Analyse-des-fichiers-driver-creativ...]] | Windows driver package analysis |
+| [Windows vs Linux Init Comparison](Windows_vs_Linux_Init_Comparison) | CORB boot sequence, 3 critical gaps |
+| [AE-9 CORB Verbs Analysis](AE-9_CORB_Verbs_Analysis) | Windows Direct Mode CORB decode |
+| [Creative oem19.inf Analysis](Creative-oem19.inf-Analysis) | Pin configs, CodecConfig, UseSPDIFDAC |
+| [Analyse des fichiers driver Creative](Analyse-des-fichiers-driver-creativ...) | Windows driver package analysis |
 
 ### Session Logs
 | Date | Key findings |
