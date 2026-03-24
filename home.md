@@ -32,10 +32,10 @@ Native Linux support for the Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 11
 ### Session Logs
 | Date | Key findings |
 |------|-------------|
-| [[22-23/03|driver_status_22032026]] | CA0113 keepalive fix, exram steal fix, CORB decode, DMA ACTIVE=0 |
-| [[21/03|driver_status_21032026]] | CA0113 handshake resolved |
-| [[17/03|driver_status_17032026]] | Stream 0x11 discovery, HDA DMA confirmed |
-| [[16/03|driver_status_16032026]] | ACM init complete, GPIO5 power |
+| [22-23/03|driver_status_22032026] | CA0113 keepalive fix, exram steal fix, CORB decode, DMA ACTIVE=0 |
+| [21/03|driver_status_21032026] | CA0113 handshake resolved |
+| [17/03|driver_status_17032026] | Stream 0x11 discovery, HDA DMA confirmed |
+| [16/03|driver_status_16032026] | ACM init complete, GPIO5 power |
 | [[15/03|Driver_status_15032026]] | DSP download working |
 | [[07/03|Driver_Status_07032026]] | Initial driver setup |
 
