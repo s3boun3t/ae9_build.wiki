@@ -9,14 +9,6 @@
 - [[Creative oem19.inf Analysis]]
 - [[Analyse des fichiers driver Creative|Analyse-des-fichiers-driver-creativ...]]
 
-### 📝 **Session Logs**
-- [[Session 22/03/2026|driver_status_22032026]]
-- [[Session 22/03 (2)|driver_status_22032026(2)]]
-- [[Session 21/03/2026|driver_status_21032026]]
-- [[Session 17/03/2026|driver_status_17032026]]
-- [[Session 16/03/2026|driver_status_16032026]]
-- [[Session 15/03/2026|Driver_status_15032026]]
-- [[Session 07/03/2026|Driver_Status_07032026]]
 
 ### 🔗 **Resources**
 - [GitHub Repo](https://github.com/s3boun3t/ae9_build)
