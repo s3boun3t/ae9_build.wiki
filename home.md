@@ -8,9 +8,10 @@ Native Linux support for the Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 11
 
 ## Current Status
 
-🔴 **Silence** — DSP DMA ACTIVE=0 confirmed as root cause. Streams active, DMA channels configured but firmware does not activate transfer. Zone BAR2 0x400–0x4FC (stream interrupts) missing from Linux init. Pin config NID 0x0F differs from Windows INF.
-
-**Last session:** 23 mars 2026 — chipio-simulator confirms NID 0x15 noop, DSP DMA investigation, oem19.inf analysis reveals pin config differences.
+🔴 Silence — DSP DMA ACTIVE=0. CORB playback cycle decoded from Windows VFIO trace (26 mars). 
+CA0113 commands reach DAC at boot (0x860=1). Windows playback cycle requires stream 0x14 
+start/stop, router writes, and stream 0x05 reconfigure at every period — now implemented 
+in pcm_prepare. HCI descriptors fixed (AE-9 values, not AE-5). Code cleaned up.
 
 ## Navigation
 
