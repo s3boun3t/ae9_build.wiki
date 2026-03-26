@@ -1,99 +1,26 @@
-# AE-9 CORB Boot Analysis — Windows vs Linux
+# AE-9 CORB Verbs Analysis — Boot + Playback
 
-**Date:** 22 mars 2026  
-**Source:** 5 CORB dumps captured via QEMU monitor during Windows 11 VM boot (VFIO passthrough)  
-**CORB address:** 0x7ecc9000, 256 entries (circular buffer)
-
----
-
-## Résumé exécutif
-
-L'analyse des 5 dumps CORB Windows révèle **3 différences critiques** entre l'init Windows et notre driver Linux :
-
-1. **Windows utilise NID 0x02 (DAC widget) avec tag=1 et format=0x0031** pour le playback. Notre driver utilise NID 0x15 (CHIP_CTRL) avec tag=5 et format=0x0047.
-2. **Windows écrit `dac2port = 0xA1` via CHIPIO_WRITE (verb 0x717/0x718)**, pas via PARAM_EX. Notre valeur 0xA1 était correcte — le test 0x90 était basé sur une mauvaise interprétation du CORB.
-3. **Windows configure des paramètres ChipIO inconnus** (0x90, 0x91, 0x7D, 0xFC, 0xD3, 0xE0, 0xED, etc.) que notre driver n'envoie pas.
+**Last updated:** 26 mars 2026
+**Sources:**
+- 5 CORB boot dumps via QEMU monitor (22 mars 2026)
+- CORB playback dumps via QEMU monitor during YouTube Direct Mode (26 mars 2026)
+- VFIO playback trace: reads+writes, 158s, 1.6M lines (26 mars 2026)
 
 ---
 
-## Chronologie des dumps
+## 1. Boot Sequence (from CORB boot dumps)
 
-| Dump | Phase | Contenu principal |
-|------|-------|-------------------|
-| #1 | Très tôt (pré-driver) | Vide — CORB pas encore utilisé |
-| #2 | Init HDA (ctxhdb.sys) | Pin widget config, GET_PARAM enumeration, params inconnus (0xD3, 0xE0, 0xED, 0x14, 0x2E, 0x48) |
-| #3 | DSP download | Boucle répétitive de CHIPIO_STATUS read + firmware write (polling DSP ready) |
-| #4 | Post-DSP + playback setup | **CRITIQUE** — PLL, stream config, SCP volume, SET_STREAM_FORMAT, dac2port |
-| #5 | Playback + volume | Même séquence que #4 (confirmée), puis SCP volume writes et keepalive |
+### 1.1 Dump Timeline
 
----
+| Dump | Phase | Content |
+|------|-------|---------|
+| #1 | Pre-driver | Empty — CORB not yet used |
+| #2 | HDA init (ctxhdb.sys) | Pin widget config, GET_PARAM, unknown params (0xD3, 0xE0, 0xED) |
+| #3 | DSP download | CHIPIO_STATUS polling + firmware write loop |
+| #4 | Post-DSP + playback | PLL, stream config, SCP volume, SET_STREAM_FORMAT, dac2port |
+| #5 | Playback + volume | Same as #4 (confirmed), then SCP volume writes |
 
-## Découvertes critiques
-
-### 1. NID 0x02 stream setup (DIFFÉRENT de notre driver)
-
-**Windows (dump #4, index 3+248):**
-```
-NID 0x02 SET_STREAM_TAG = 1, ch = 0   (verb 0x706, val 0x10)
-NID 0x02 SET_STREAM_FORMAT = 0x0031    (verb 0x2, val = 32bit/48kHz/stereo)
-```
-
-**Notre driver (pcm_prepare):**
-```c
-snd_hda_codec_read(codec, WIDGET_CHIP_CTRL, 0,  /* NID 0x15 */
-    AC_VERB_SET_CHANNEL_STREAMID, (stream_tag << 4) | 0);  /* tag=5 */
-snd_hda_codec_read(codec, WIDGET_CHIP_CTRL, 0,
-    VENDOR_CHIPIO_STREAM_FORMAT, 0x0047);  /* 48kHz/32bit/8ch */
-```
-
-**Analyse:**
-- Windows programme le **NID 0x02** (standard DAC converter widget) directement
-- Notre driver programme le **NID 0x15** (vendor ChipIO widget)
-- Tag Windows = **1**, tag Linux = **5**
-- Format Windows = **0x0031** (stereo 32-bit), format Linux = **0x0047** (8ch 32-bit)
-- **Verdict:** Notre driver ne programme pas le bon widget. Windows utilise le path standard HDA (NID 0x02 → DAC), pas le path DSP ChipIO.
-
-### 2. dac2port = 0xA1 confirmé
-
-**Windows (dump #4, index 250-251):**
-```
-NID 0x15 CHIPIO_WR_ADDR = 0x0D    (verb 0x717, val 0x0D)
-NID 0x15 CHIPIO_WR_DATA = 0xA1    (verb 0x718, val 0xA1)
-→ dac2port = 0xA1 pour headphone
-```
-
-**Windows (dump #5, index 181-182):**
-```
-NID 0x15 CHIPIO_WR_ADDR = 0x0D    (identique)
-NID 0x15 CHIPIO_WR_DATA = 0xA1    (identique)
-```
-
-Les `PARAM_EX_ID = 0x90, 0x91` vus plus tôt sont des **control params différents**, pas dac2port. Le param 0x0D (dac2port) est écrit via le verb 0x717/0x718 (CHIPIO_WRITE), pas via 0x70D/0x70E (PARAM_EX).
-
-**Verdict:** Notre valeur `dac2port = 0xA1` était correcte depuis le début. Remettre 0xA1.
-
-### 3. Paramètres ChipIO inconnus
-
-Windows écrit via PARAM_EX (verb 0x70D/0x70E) des paramètres que notre driver ne touche pas :
-
-| Param ID | Valeur | Phase | Hypothèse |
-|----------|--------|-------|-----------|
-| 0x55 | 0x19 | Init HDA | Inconnu — très tôt dans l'init |
-| 0xD3 | 0x18 | Init HDA | Possible: routing ou stream config |
-| 0xE0 | 0x18 | Init HDA | Possible: routing ou stream config |
-| 0xED | 0x18 | Init HDA | Possible: routing ou stream config |
-| 0x14 | 0x19 | Init HDA | Stream connection rate? |
-| 0x2E | 0x19 | Init HDA | Stream connection rate? |
-| 0x48 | 0x19 | Init HDA | Stream connection rate? |
-| 0x7D | 0x15 | Post-DSP | Stream ou routing config |
-| 0x90 | 0x14 | Post-DSP | I2S output routing? |
-| 0x91 | 0x14 | Post-DSP | I2S output routing ch2? |
-| 0xFC | 0x07 | Post-DSP | Unknown — sent before stream start |
-| 0x24 | 0x08 | Stream setup | Speaker routing value? |
-
----
-
-## Séquence Windows playback complète (dump #4, reconstruit)
+### 1.2 Windows Boot Init Sequence (dump #4)
 
 ```
 Phase 1: Pin widget & PLL
@@ -101,132 +28,244 @@ Phase 1: Pin widget & PLL
   NID 0x10  PIN_WIDGET_CTL = 0xC0 (HP out enable)
   NID 0x02  SET_STREAM_TAG  tag=1, ch=0
   CHIPIO_WRITE param[0x17] = 0x08
-  PLL_PMU reg 0x40 = 0xC7
-  PLL_PMU reg 0x42 = 0xCD
-  PLL_PMU reg 0x41 = 0xCE
+  PLL_PMU reg 0x40 = 0xC7, 0x42 = 0xCD, 0x41 = 0xCE
 
 Phase 2: ChipIO memory writes (0x189xxx)
-  MEM[0x189000] = 0x0001F100  (via 0x500/0x510/0x530/0x540)
+  MEM[0x189000] = 0x0001F100
   MEM[0x189004] = 0x0001F100
   MEM[0x189008] = 0x0001F100
-  MEM[0x189024] = 0x00058000  (≠ notre 0x00014004)
-  MEM[0x189028] = 0x0002000F  (≠ notre 0x0002000F — pareil)
+  MEM[0x189024] = 0x00058000
+  MEM[0x189028] = 0x0002000F
 
 Phase 3: Stream routing
-  CHIPIO SET param_0x7D = 0x15
-  CHIPIO write addr 0x0060 = 0x4000, val = 0x0001
-  CHIPIO SET param_0x90 = 0x14   (I2S output?)
-  CHIPIO write addr 0x0064 = 0x4101, val = 0x0001
-  CHIPIO SET param_0x91 = 0x14   (I2S output ch2?)
-  CHIPIO write addr 0x042C = 0x0001, val = 0x0000
-  CHIPIO SET param_0xFC = 0x07
+  PARAM_EX 0x7D = 0x15
+  chipio_write(0x190060, 0x00014000)
+  PARAM_EX 0x90 = 0x14
+  chipio_write(0x190064, 0x00014101)
+  PARAM_EX 0x91 = 0x14
+  chipio_write(0x19042C, 0x00000001)
+  PARAM_EX 0xFC = 0x07
 
-Phase 4: Stream source/dest + DAC output
-  CHIPIO_WRITE param[0x18] = 0x14 (stream addr lo)
-  CHIPIO PARAM_0x10 = 0x3C        (stream control)
-  CHIPIO_WRITE param[0x17] = 0x0F (stream addr hi)
-  NID 0x02 SET_AMP OUT L mute → unmute (gain=0x5A)
-  NID 0x02 SET_AMP OUT R mute → unmute (gain=0x5A)
-  NID 0x03 SET_AMP OUT L/R mute → unmute
-  NID 0x04 SET_AMP OUT L/R mute → unmute
+Phase 4: DAC output
+  NID 0x02 SET_AMP OUT L/R unmute gain=0x5A
+  NID 0x03 SET_AMP OUT L/R unmute
+  NID 0x04 SET_AMP OUT L/R unmute
 
-Phase 5: SCP volume (NID 0x16 DSP writes)
-  DSP module 0x32 regs 0x06, 0x08, 0x04 (volume per channel)
-  DSP module 0x37 regs 0x02, 0x04, 0x06 (speaker processing?)
-  NID 0x12 SET_AMP IN L/R gain=0x01
+Phase 5: SCP volume (NID 0x16)
+  module 0x32 regs 0x06, 0x08, 0x04 (volume)
+  module 0x37 regs 0x02, 0x04, 0x06
 
 Phase 6: Final
-  DSP module 0x96 reg 0x74 (SBX/effects?)
-  CHIPIO_WRITE param[0x0D] = 0xA1   ← dac2port HEADPHONE
-  NID 0x02 SET_STREAM_FORMAT = 0x0031 (32bit/48kHz/stereo)
+  module 0x96 reg 0x74 (output enable)
+  CHIPIO_WRITE param[0x0D] = 0xA1 (dac2port = headphone)
+  NID 0x02 SET_STREAM_FORMAT = 0x0031
 ```
+
+### 1.3 Unknown ChipIO Params (boot only)
+
+| Param | Value | Phase | Notes |
+|-------|-------|-------|-------|
+| 0x55 | 0x19 | HDA init | Very early, unknown |
+| 0xD3 | 0x18 | HDA init | Routing/stream? |
+| 0xE0 | 0x18 | HDA init | Routing/stream? |
+| 0xED | 0x18 | HDA init | Routing/stream? |
+| 0x14 | 0x19 | HDA init | Connection rate? |
+| 0x2E | 0x19 | HDA init | Connection rate? |
+| 0x48 | 0x19 | HDA init | Connection rate? |
 
 ---
 
-## Comparaison critique : Windows vs Linux
+## 2. Playback Cycle (from CORB playback dumps, 26 mars)
 
-| Étape | Windows | Linux | Match? |
-|-------|---------|-------|--------|
-| Stream widget | NID 0x02 | NID 0x15 | **❌ DIFFÉRENT** |
-| Stream tag | 1 | 5 | **❌ DIFFÉRENT** |
-| Stream format | 0x0031 (stereo 32-bit) | 0x0047 (8ch 32-bit) | **❌ DIFFÉRENT** |
-| dac2port | 0xA1 (CHIPIO_WR) | 0x90 (actuellement) | **❌ À CORRIGER → 0xA1** |
+Windows repeats this cycle at every audio period (~2-10ms).
+The CORB circular buffer (256 entries) captures ~3 full cycles per dump.
+
+### 2.1 Complete Cycle (annotated)
+
+#### Part A: Start stream 0x14
+
+```
+PARAM_EX 0xFC = 0x07          (pipeline trigger)
+CONN_RATE = 0x00
+STATUS check
+
+CHIPIO_WR sid  = 0x14          stream ID = 0x14 (control stream)
+PARAM_SET sctl = 1             stream 0x14 START
+
+CHIPIO_WR 0x17 = 0x0f         ASI = 0x0f (Direct Mode)
+CHIPIO_WR 0x17 = 0x0b         overwrite — connection rate?
+
+CHIPIO_WR sid  = 0x14
+PARAM_SET sch  = 2             stream 0x14: 2 channels
+```
+
+#### Part B: NID 0x02 start + ChipIO memory writes
+
+```
+NID 0x02 SET_STREAM_FORMAT = 0x0031    48kHz/32bit/stereo
+NID 0x02 SET_STREAM_TAG = 1, ch=0
+
+PARAM_EX 0x7D = 0x15          stream/routing config
+CONN_RATE = 0x00
+
+chipio_write(0x190060, 0x00014000)    router entry
+chipio_write(0x190064, 0x00014101)    router entry
+
+PARAM_EX 0x90 = 0x14          I2S output path
+PARAM_EX 0x91 = 0x14          I2S output path ch2
+
+chipio_write(0x19042C, 0x00000001)    stream interrupt enable
+
+PARAM_EX 0xFC = 0x07          pipeline trigger (again)
+```
+
+#### Part C: SCP unmute + NID 0x02 stop
+
+```
+CHIPIO_WR sid  = 0x14
+PARAM_SET sctl = 1             stream 0x14 START (refresh)
+CHIPIO_WR 0x17 = 0x0f         ASI = 0x0f
+
+SCP module 0x96 param 0x74    output enable = FLOAT_ZERO (unmute)
+SCP EXECUTE
+
+NID 0x02 SET_STREAM_TAG = 0   STOP (tag=0)
+```
+
+#### Part D: Stream 0x14 stop + reconfigure
+
+```
+PARAM_EX 0xFC = 0x07
+CHIPIO_WR sid  = 0x14
+PARAM_SET sctl = 0             stream 0x14 STOP
+
+SCP module 0x96 param 0x74    output enable = FLOAT_ZERO (again)
+
+chipio_write(0x18b008, 0x000000f0)    DSP pipeline reconfigure trigger
+
+PARAM_EX 0x24 = 0x08          speaker routing?
+CONN_RATE = 0x00
+```
+
+#### Part E: Reconfigure stream 0x05
+
+```
+PARAM_SET sid  = 0x05          switch to stream 0x05 (HDA→DSP)
+CHIPIO_WR scp  = 0x43         source connection = 0x43
+CHIPIO_WR dcp  = 0xd0         dest connection = 0xd0
+PARAM_SET sch  = 2            channels = 2
+
+CHIPIO_WR 0x1d = 0xd0         unknown
+CHIPIO_WR cpsr = 0x09         connection rate 96kHz
+
+CHIPIO_WR sid  = 0x14         back to stream 0x14
+CHIPIO_WR scp  = 0x43
+PARAM_SET dcp  = 0            clear dest
+PARAM_SET 0x1d = 0            clear
+
+CHIPIO_WR cpsr = 0x0b         connection rate 48kHz
+CHIPIO_WR sid  = 0x14
+PARAM_SET sch  = 2
+
+→ CYCLE RESTARTS (NID 0x02 SET_STREAM_FORMAT = 0x0031)
+```
+
+### 2.2 Key Findings
+
+**Stream 0x14** — previously unknown control stream. Windows starts and stops it at every audio period. Our driver never configured this stream.
+
+**The stop/reconfigure/restart pattern** — Windows does: start stream 0x14 → start NID 0x02 → SCP unmute → stop NID 0x02 → stop stream 0x14 → reconfigure stream 0x05 → restart. This is NOT a one-time init — it repeats at every period.
+
+**chipio_write(0x18b008, 0xf0)** — appears in Part D of every cycle. Triggers DSP pipeline reconfigure. Was removed from our pcm_prepare but IS needed.
+
+**Router writes 0x190060/0x190064** — appear in Part B of every cycle. Were removed from our pcm_prepare but ARE needed (not corruption — part of the cycle).
+
+**SCP 0x96/0x74 unmute** — sent twice per cycle with FLOAT_ZERO. Our select_out only sends it once at boot.
+
+---
+
+## 3. Comparison: Windows vs Linux (current driver)
+
+| Step | Windows | Linux (26 mars) | Status |
+|------|---------|-----------------|--------|
+| PARAM 0xFC = 0x07 | Every cycle | Boot only | ✅ Fixed in pcm_prepare |
+| Stream 0x14 start/stop | Every cycle | Never | ✅ Fixed in pcm_prepare |
+| NID 0x02 format + tag | Every cycle | Every pcm_prepare | ✅ |
+| chipio_write 0x190060/64 | Every cycle | ✅ Fixed in pcm_prepare | ✅ |
+| chipio_write 0x18b008=0xf0 | Every cycle | ✅ Fixed in pcm_prepare | ✅ |
+| PARAM 0x7D = 0x15 | Every cycle | ✅ Fixed in pcm_prepare | ✅ |
+| PARAM 0x90 = 0x14 | Every cycle | ✅ Fixed in pcm_prepare | ✅ |
+| PARAM 0x91 = 0x14 | Every cycle | ✅ Fixed in pcm_prepare | ✅ |
+| PARAM 0x24 = 0x08 | Every cycle | ✅ Fixed in pcm_prepare | ✅ |
+| Stream 0x05 reconfigure | Every cycle | ✅ Fixed in pcm_prepare | ✅ |
+| SCP 0x96/0x74 unmute | Twice/cycle | ✅ Fixed in pcm_prepare | ✅ |
+| NID 0x02 stop/restart | Every cycle | ✅ Fixed in pcm_prepare | ✅ |
+| CA0113 DAC commands (0x48) | Every cycle (with sync) | Boot only (0x860=1) | ⚠️ Partial |
+| CA0113 sync (0x210) | Works always | Broken after boot | ❌ |
+| MEM 0x189024 | 0x00058000 | 0x00008005 | ⚠️ Differs |
+| dac2port | 0xA1 (CHIPIO_WR) | 0xA1 (boot) | ✅ |
 | PLL regs 40/42/41 | C7/CD/CE | C7/CD/CE | ✅ |
-| MEM 0x189000-0x189008 | 0x0001F100 | 0x0001F101 | **⚠️ bit 0 diffère** |
-| MEM 0x189024 | 0x00058000 | 0x00014004 | **❌ DIFFÉRENT** |
-| param 0x90 | 0x14 | non envoyé | **❌ MANQUANT** |
-| param 0x91 | 0x14 | non envoyé | **❌ MANQUANT** |
-| param 0x7D | 0x15 | non envoyé | **❌ MANQUANT** |
-| param 0xFC | 0x07 | non envoyé | **❌ MANQUANT** |
-| NID 0x02 SET_AMP | unmute L/R gain=0x5A | non fait | **❌ MANQUANT** |
-| NID 0x10 PIN_CTL | 0xC0 (HP out) | non vérifié | **⚠️ À VÉRIFIER** |
-| SCP module 0x32 | volume writes | non fait | **❌ MANQUANT** |
-| Handshake 0x208 | réussi | échoue | **❌ BLOQUANT** |
+| NID 0x02 unmute gain=0x5A | Every cycle | Every pcm_prepare | ✅ |
+| NID 0x10 PIN_CTL = 0xC0 | Every cycle | Every pcm_prepare | ✅ |
 
 ---
 
-## Hypothèses mises à jour (par priorité)
+## 4. CA0113 MMIO Protocol (from VFIO trace, 26 mars)
 
-### H1 — HAUTE : NID 0x02 pas programmé
+### 4.1 Sync + Command Protocol
 
-Windows programme NID 0x02 (DAC widget) avec tag=1 et format 0x0031. Notre driver ne touche jamais NID 0x02 — il programme NID 0x15 (ChipIO). Le HDA controller fait le DMA vers le stream tag configuré sur le DAC widget, pas sur le ChipIO widget. Si NID 0x02 n'a pas de stream tag, les données n'arrivent peut-être pas au DSP.
+Windows performs a **sync before every CA0113 command** during playback:
 
-**Test:** Ajouter dans pcm_prepare :
-```c
-snd_hda_codec_write(codec, 0x02, 0, AC_VERB_SET_CHANNEL_STREAMID,
-                    (stream_tag << 4) | 0);
-snd_hda_codec_write(codec, 0x02, 0, AC_VERB_SET_STREAM_FORMAT, 0x0031);
+```
+1. SYNC:    write 0x210=0x7e, write 0x210=0x5a, read 0x210=0xaa
+2. COMMAND: write 0x20c=0x800005, write 0x804=0x48,
+            write 0x20c=0x800005, write 0x204=data
+3. POLL:    read 0x860=1 (success)
+4. END:     write 0x20c=0x800004
+5. CLEAR:   write 0x210=0x00
 ```
 
-### H2 — HAUTE : Params manquants (0x90, 0x91, 0x7D, 0xFC)
+All 20 commands (10×2) return 0x860=1. No bit 16 during playback.
 
-Windows écrit 4 params ChipIO que nous n'envoyons pas. Leur rôle exact est inconnu mais ils pourraient configurer le routing I2S.
+### 4.2 Playback CA0113 Commands (group 0x48)
 
-**Test:** Ajouter dans la séquence post-DSP :
-```c
-chipio_set_control_param(codec, 0x7D, 0x15);
-chipio_set_control_param(codec, 0x90, 0x14);
-chipio_set_control_param(codec, 0x91, 0x14);
-chipio_set_control_param(codec, 0xFC, 0x07);
-```
+Sent twice at every playback start:
 
-### H3 — HAUTE : NID 0x02 SET_AMP unmute manquant
+| # | Reg | Value | Description |
+|---|-----|-------|-------------|
+| 1 | 0x1d | 0x80 | ES9038Q2M output enable |
+| 2 | 0x0d | 0x40 | dac2port |
+| 3 | 0x16 | 0x00 | Clear |
+| 4 | 0x17 | 0x00 | Clear |
+| 5 | 0x18 | 0x00 | Clear |
+| 6 | 0x19 | 0x00 | Clear |
+| 7 | 0x11 | 0xff | HP gain ch1 max |
+| 8 | 0x12 | 0xff | HP gain ch2 max |
+| 9 | 0x13 | 0xff | HP gain ch3 max |
+| 10 | 0x14 | 0x7f | HP gain ch4 |
 
-Windows fait un unmute explicite (SET_AMP OUT L/R gain=0x5A) sur NID 0x02, 0x03, 0x04. Notre driver ne fait pas ces unmutes.
+### 4.3 CA0113 Sync Issue (Linux)
 
-### H4 — MOYENNE : MEM 0x189024 diffère
-
-Windows écrit `0x00058000` à l'adresse ChipIO 0x189024, notre driver écrit `0x00014004`. C'est dans la zone audio router et pourrait affecter le pipeline.
-
-### H5 — BASSE : Handshake 0x208
-
-Le handshake CA0113 reste non résolu mais le BAR2 est identique à Windows sauf 0x208. Si H1+H2+H3 ne suffisent pas, le handshake redevient prioritaire.
-
----
-
-## Plan d'action (prochaine session)
-
-### Étape 1 : Remettre dac2port = 0xA1
-La valeur était correcte. Le test 0x90 était une erreur d'interprétation.
-
-### Étape 2 : Programmer NID 0x02 dans pcm_prepare
-Ajouter `SET_CHANNEL_STREAMID` et `SET_STREAM_FORMAT` sur NID 0x02 en plus de NID 0x15.
-
-### Étape 3 : Ajouter les params manquants
-Envoyer 0x7D=0x15, 0x90=0x14, 0x91=0x14, 0xFC=0x07 dans la séquence post-DSP.
-
-### Étape 4 : Unmute NID 0x02
-`SET_AMP_GAIN_MUTE` OUT L/R gain=0x5A sur NID 0x02.
-
-### Étape 5 : Tester
-Si silence persiste, corriger MEM 0x189024 (0x00058000 vs 0x00014004).
+After boot, the sync (0x210=0x7e/0x5a) returns 0x00 instead of 0xaa.
+Tested: engine reset, mode changes, delays — sync never recovers without power cycle.
+CA0113 playback commands are sent in the post-handshake block at boot (0x860=1)
+as a workaround.
 
 ---
 
-## Fichiers référencés
+## 5. Open Issues
 
-- `~/ae9_build/docs/corb_boot_1.txt` à `corb_boot_5.txt` — dumps CORB bruts
-- `~/ae9_build/docs/corb_during_play.txt` — CORB pendant playback Windows
-- `~/ae9_build/docs/ae9_vfio_trace_windows_playback.log` — trace MMIO playback
-- `~/ae9_build/docs/bar2_windows.txt` / `bar2_linux.txt` — dumps BAR2 comparés
-- `/mnt/project/ca0132.c` — driver source actuel
+1. **CA0113 sync broken after boot** — prevents dynamic DAC commands (gain, mute)
+2. **MEM 0x189024** — Windows writes 0x00058000, we write 0x00008005 (from CORB boot analysis) or 0x00014004 (AE-5). Neither value alone fixes silence.
+3. **DSP DMA ACTIVE=0** — firmware never sets ACTIVE register. Root cause unknown.
+
+---
+
+## 6. References
+
+- CORB boot dumps: `~/ae9_build/docs/corb_boot_1.txt` to `corb_boot_5.txt`
+- CORB playback dumps: `~/ae9_build/docs/corb_during_play_26mars.txt`, `corb_during_play2_26mars.txt`
+- CORB before play: `~/ae9_build/docs/corb_before_play_26mars.txt`
+- VFIO playback trace: `~/ae9_build/docs/ae9_vfio_playback_26mars.log`
+- VFIO boot trace: `~/ae9_build/docs/ae9_vfio_boot_25mars.log`
+- Driver source: `~/ae9_build/build/ca0132.c`
