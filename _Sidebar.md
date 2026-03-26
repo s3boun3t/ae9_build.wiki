@@ -8,7 +8,6 @@
 - [[AE-9 CORB Verbs Analysis|AE-9_CORB_Verbs_Analysis]]
 - [[Creative oem19.inf Analysis]]
 - [[Analyse des fichiers driver Creative|Analyse-des-fichiers-driver-creativ...]]
-- [[CORB Playback Analysis|CORB Playback Analysis]]
 
 
 ### 🔗 **Resources**
