@@ -1,16 +1,18 @@
-# AE-9 CORB Verbs Analysis — Boot + Playback
+# AE-9 CORB Verbs Analysis — Boot + Playback + SBX Switch
 
-**Last updated:** 28 mars 2026
+**Last updated:** 28 mars 2026 (session soir)
 **Sources:**
 - 5 CORB boot dumps via QEMU monitor (22 mars 2026)
 - CORB playback dumps via QEMU monitor during YouTube Direct Mode (26 mars 2026)
 - VFIO playback trace: reads+writes, 158s, 1.6M lines (26 mars 2026)
-- **7 timed CORB dumps during Windows VM boot via QEMU monitor (28 mars 2026)**
+- **7 timed CORB dumps during Windows VM boot Direct Mode via QEMU monitor (28 mars 2026)**
+- **11 timed CORB dumps during Windows VM boot SBX Mode (28 mars 2026)**
+- **3 CORB dumps during live SBX↔Direct Mode switch (28 mars 2026)**
 - **BAR2 register dump from running Windows VM (28 mars 2026)**
 
 ---
 
-## 1. Boot Sequence — Full CORB Capture (28 mars 2026)
+## 1. Boot Sequence — Direct Mode CORB Capture (28 mars 2026)
 
 ### 1.1 Capture Method
 
@@ -65,9 +67,9 @@ Phase 6: Stream routing (CRITICAL)
   chipio_write(0x190064, 0x00014101)           ← matches ✅
   chipio_write(0x19042C, 0x00000001)           ← matches ✅
 
-Phase 7: Params 0x18 + 0x1C (*** MISSING FROM OUR DRIVER ***)
-  CHIPIO_PARAM_EX 0x18 = 0x14                 ← MISSING
-  CHIPIO_PARAM_SET 0x1C = 1                   ← MISSING
+Phase 7: Params 0x18 + 0x1C
+  CHIPIO_PARAM_EX 0x18 = 0x14                 ← added 28 mars ✅
+  CHIPIO_PARAM_SET 0x1C = 1                   ← added 28 mars ✅
 
 Phase 8: ASI switch to Direct Mode
   CHIPIO_PARAM_EX ASI (0x17) = 0x0F           ← ASI=0x0F (Direct Mode)
@@ -76,9 +78,9 @@ Phase 9: DAC unmute (post-routing)
   NID 0x02  SET_AMP OUT L/R unmute gain=0x5A  ← matches ✅
 
 Phase 10: SCP DSP commands (via NID 0x16)
-  dspio_set_uint_param(0x32, 0x06, FLOAT_-42.5)   ← volume init
-  dspio_set_uint_param(0x32, 0x08, FLOAT_-42.5)   ← volume init
-  dspio_set_uint_param(0x32, 0x04, FLOAT_ZERO)
+  dspio_set_uint_param(0x32, 0x06, FLOAT_-42.5)   ← volume init — added 28 mars ✅
+  dspio_set_uint_param(0x32, 0x08, FLOAT_-42.5)   ← volume init — added 28 mars ✅
+  dspio_set_uint_param(0x32, 0x04, FLOAT_ZERO)     ← added 28 mars ✅
   dspio_set_uint_param(0x96, 0x74, FLOAT_ONE)      ← output MUTE (during setup)
 
 Phase 11: DAC2PORT + more unmutes
@@ -88,15 +90,15 @@ Phase 11: DAC2PORT + more unmutes
 
 Phase 12: SCP output config
   dspio_set_uint_param(0x80, 0x08, FLOAT_EIGHT)    ← 2.0ch config, matches ✅
-  dspio_set_uint_param(0x96, 0x32, FLOAT_0.4)      ← speaker tuning
-  dspio_set_uint_param(0x96, 0x2E, FLOAT_80.0)     ← speaker tuning
-  dspio_set_uint_param(0x96, 0x30, FLOAT_ZERO)
-  dspio_set_uint_param(0x8F, 0x02, FLOAT_ZERO)     ← EQ bypass
-  dspio_set_uint_param(0x96, 0x3E, FLOAT_ZERO)     ← speaker mute OFF
-  dspio_set_uint_param(0x96, 0x2A, FLOAT_ZERO)
-  dspio_set_uint_param(0x96, 0x74, FLOAT_ZERO)     ← output UNMUTE
-  dspio_set_uint_param(0x96, 0x74, FLOAT_ZERO)     ← repeat (x2)
-  dspio_set_uint_param(0x96, 0x75, FLOAT_ZERO)     ← output R unmute
+  dspio_set_uint_param(0x96, 0x32, FLOAT_0.4)      ← speaker tuning ✅
+  dspio_set_uint_param(0x96, 0x2E, FLOAT_80.0)     ← speaker tuning ✅
+  dspio_set_uint_param(0x96, 0x30, FLOAT_ZERO)     ← ✅
+  dspio_set_uint_param(0x8F, 0x02, FLOAT_ZERO)     ← EQ bypass ✅
+  dspio_set_uint_param(0x96, 0x3E, FLOAT_ZERO)     ← speaker mute OFF ✅
+  dspio_set_uint_param(0x96, 0x2A, FLOAT_ZERO)     ← added 28 mars ✅
+  dspio_set_uint_param(0x96, 0x74, FLOAT_ZERO)     ← output UNMUTE ✅
+  dspio_set_uint_param(0x96, 0x74, FLOAT_ZERO)     ← repeat (x2) ✅
+  dspio_set_uint_param(0x96, 0x75, FLOAT_ZERO)     ← output R unmute ✅
 
 Phase 13: NID 0x02 stop (end of init, start playback cycle)
   NID 0x02  SET_CONV tag=0, ch=0              ← STOP converter
@@ -105,8 +107,8 @@ Phase 14: SCP execute (pipeline flush)
   SCP_TRIGGER 0x0200, 0x0402, 0x0200
 
 Phase 15: Params 0x18 + 0x1C again (reset)
-  CHIPIO_PARAM_EX 0x18 = 0x14                ← same value, sent twice
-  CHIPIO_PARAM_SET 0x1C = 0                  ← reset to 0
+  CHIPIO_PARAM_EX 0x18 = 0x14                ← same value, sent twice ✅
+  CHIPIO_PARAM_SET 0x1C = 0                  ← reset to 0 ✅
 
 Phase 16: More SCP + output enable
   dspio_set_uint_param(0x96, 0x74, FLOAT_ZERO)
@@ -143,12 +145,108 @@ DSP download:
 
 ---
 
-## 2. Playback Cycle (from t=6 / t=15 / t=final, 28 mars)
+## 2. Boot Sequence — SBX Mode (28 mars 2026)
+
+### 2.1 Capture Method
+
+Same QEMU monitor method, Windows booted in SBX mode (Sound Blaster Command: SBX Concert profile).
+11 timed CORB dumps from t=5s to t=60s.
+
+| File | Time | Content |
+|------|------|---------|
+| corb_sbx_t5 | t=5s | Early SBX init |
+| corb_sbx_t10 | t=10s | Post-DSP SBX setup |
+| corb_sbx_t12 | t=12s | SBX effects + loopback config |
+| ... | ... | (11 dumps total) |
+| corb_sbx_t60 | t=60s | SBX steady state |
+
+### 2.2 Key Differences: SBX Mode vs Direct Mode
+
+| Parameter | Direct Mode | SBX Mode | Analysis |
+|-----------|-------------|----------|----------|
+| NID 0x02 SET_STREAM_FMT | 0x0031 (2ch/32bit) | **0x0035 (6ch/32bit)** | DSP expects 6 channels in SBX |
+| PLL_PMU[0x51] | NOT written | **0xDB** | SBX-specific PLL register |
+| Module 0x37 (loopback) | FLOAT_ONE (off) | **FLOAT_THREE** | Loopback routing active in SBX |
+| NID 0x07 SET_AMP | Not seen | **gain=0x5D** | Input mixer active in SBX |
+| BAR2 registers | — | **Identical** | No BAR2 difference between modes |
+
+---
+
+## 3. SBX↔Direct Mode Switch (28 mars 2026)
+
+### 3.1 Capture Method
+
+CORB dumped before switch, after activating Direct Mode in Sound Blaster Command,
+and after returning to SBX.
+
+| File | Content |
+|------|---------|
+| corb_before_switch.txt | SBX steady state (baseline with keepalive) |
+| corb_after_direct.txt | After SBX→Direct Mode switch in Sound Blaster Command |
+| corb_after_sbx.txt | After Direct→SBX switch |
+
+### 3.2 SBX→Direct Mode Switch Sequence (fully decoded)
+
+```
+Phase 1: Unmute ALL output channels (module 0x96)
+  dspio(0x96, 0x74, ZERO)   ← output L enable
+  dspio(0x96, 0x42, ZERO)   ← SBX ch1 mute off
+  dspio(0x96, 0x44, ZERO)   ← SBX ch2 mute off
+  dspio(0x96, 0x46, ZERO)   ← SBX ch3 mute off
+  dspio(0x96, 0x48, ZERO)   ← SBX ch4 mute off
+  dspio(0x96, 0x4A, ZERO)   ← SBX ch5 mute off
+  dspio(0x96, 0x4C, ZERO)   ← SBX ch6 mute off
+  dspio(0x96, 0x62, ZERO)   ← Direct ch1 mute off
+  dspio(0x96, 0x64, ZERO)   ← Direct ch2 mute off
+  dspio(0x96, 0x66, ZERO)   ← Direct ch3 mute off
+  dspio(0x96, 0x68, ZERO)   ← Direct ch4 mute off
+  dspio(0x96, 0x6A, ZERO)   ← Direct ch5 mute off
+  dspio(0x96, 0x6C, ZERO)   ← Direct ch6 mute off
+
+Phase 2: Config 2.0ch + speaker tuning
+  dspio(0x80, 0x08, EIGHT)  ← 2.0ch output
+  dspio(0x96, 0x32, 0.4)    ← speaker crossover
+  dspio(0x96, 0x2E, 80.0)   ← speaker threshold
+  dspio(0x96, 0x30, ZERO)
+  dspio(0x8F, 0x02, ZERO)   ← EQ bypass
+  dspio(0x96, 0x3E, ZERO)   ← speaker mute OFF
+  dspio(0x96, 0x2A, ZERO)   ← unknown mute OFF
+
+Phase 3: Volume (user values from Sound Blaster Command)
+  dspio(0x32, 0x06, -8.5dB) ← volume L (user setting)
+  dspio(0x32, 0x08, -8.5dB) ← volume R (user setting)
+  dspio(0x32, 0x04, ZERO)   ← balance
+
+Phase 4: Output unmute + SCP execute
+  dspio(0x96, 0x74, ZERO)   ← output L unmute
+  dspio(0x96, 0x75, ZERO)   ← output R unmute
+  SCP_TRIGGER 0x0200, 0x0402, 0x0200
+
+Phase 5: NID HDA amp unmutes
+  NID 0x02 SET_AMP OUT L unmute gain=0x5A
+  NID 0x02 SET_AMP OUT R unmute gain=0x5A
+  NID 0x03 SET_AMP OUT L/R unmute gain=0x5A
+  NID 0x04 SET_AMP OUT L/R unmute gain=0x5A
+```
+
+**All commands from this sequence are now implemented in the Linux driver (28 mars soir).**
+
+### 3.3 Direct→SBX Switch Sequence
+
+The reverse switch (captured in corb_after_sbx.txt) adds:
+- Module 0x37 (loopback) receives FLOAT_THREE
+- Module 0x96 req 0x50 and 0x70 (SBX-specific mutes)
+- PLL_PMU[0x51] = 0xDB (SBX PLL register)
+- Format change to 0x0035 (6ch)
+
+---
+
+## 4. Playback Cycle (from t=6 / t=15 / t=final, 28 mars)
 
 Windows repeats this cycle at every audio period (~2-10ms).
 Identical to 26 mars capture, now confirmed with multiple captures.
 
-### 2.1 Complete Cycle (annotated)
+### 4.1 Complete Cycle (annotated)
 
 #### Part A: Start stream 0x14
 
@@ -238,7 +336,7 @@ PARAM_SET sch  = 2
 → CYCLE RESTARTS (NID 0x02 SET_STREAM_FORMAT = 0x0031)
 ```
 
-### 2.2 Key Findings (confirmed 28 mars)
+### 4.2 Key Findings (confirmed 28 mars)
 
 **Stream 0x14** — control stream started and stopped at every audio period.
 Our pcm_prepare now implements this ✅.
@@ -248,27 +346,27 @@ sends the actual userspace format (0x0011 = 16-bit). The DSP should handle
 format conversion regardless.
 
 **Params 0x18 and 0x1C** — sent during boot init Phase 7, before ASI=0x0F.
-These are the ONLY chipio params missing from our driver.
+Now added to our driver ✅ (28 mars).
 
 ---
 
-## 3. Comparison: Windows vs Linux (28 mars)
+## 5. Comparison: Windows vs Linux (28 mars soir — final)
 
-### 3.1 ChipIO Params
+### 5.1 ChipIO Params
 
 | Param | Name | Windows | Linux | Status |
 |-------|------|---------|-------|--------|
 | 0x17 | ASI | 0x08 → 0x0F | 0x07 → 0x0F | ✅ (initial differs, final same) |
-| 0x0D | DAC2PORT | 0xA1 | 0xA1 | ✅ |
+| 0x0D | DAC2PORT | 0xA1 | 0xA1 (written) | ✅ (readback shows 0x07 — DIAG bug) |
 | 0x7D | PARAM_7D | 0x15 | 0x15 | ✅ |
 | 0x90 | PARAM_90 | 0x14 | 0x14 | ✅ |
 | 0x91 | PARAM_91 | 0x14 | 0x14 | ✅ |
 | 0xFC | PIPELINE | 0x07 | 0x07 | ✅ |
 | 0x24 | SPK_ROUTE | 0x08 | 0x08 | ✅ |
-| **0x18** | **PARAM_18** | **0x14** | **NOT SET** | **❌ MISSING** |
-| **0x1C** | **PARAM_1C** | **1 then 0** | **NOT SET** | **❌ MISSING** |
+| 0x18 | PARAM_18 | 0x14 | 0x14 | ✅ (added 28 mars) |
+| 0x1C | PARAM_1C | 1 then 0 | 1 then 0 | ✅ (added 28 mars) |
 
-### 3.2 HCI Memory Writes
+### 5.2 HCI Memory Writes
 
 | Address | Windows (t=10) | Linux | Status |
 |---------|---------------|-------|--------|
@@ -278,7 +376,7 @@ These are the ONLY chipio params missing from our driver.
 | 0x189024 | 0x00008005 | 0x00008005 | ✅ (was wrongly listed as 0x00058005!) |
 | 0x189028 | 0x0002000F | 0x0002000F | ✅ |
 
-### 3.3 BAR2 Registers (running state comparison)
+### 5.3 BAR2 Registers (running state comparison)
 
 | Register | Windows | Linux | Analysis |
 |----------|---------|-------|----------|
@@ -295,64 +393,86 @@ These are the ONLY chipio params missing from our driver.
 | 0xC14 | 0x40 | 0x61 | Status differs |
 | 0xC7C | 0x06 | 0x0F/0x1F | ACM presence (idle vs active) |
 
-### 3.4 SCP DSP Commands
+### 5.4 SCP DSP Commands
 
 | SCP Command | Windows | Linux | Status |
 |-------------|---------|-------|--------|
 | dspio(0x96, 0x74, ZERO) | Every cycle | Boot + pcm_prepare | ✅ |
-| dspio(0x96, 0x75, ZERO) | Boot init | **NOT SENT** | **❌ MISSING** |
+| dspio(0x96, 0x75, ZERO) | Boot init | Boot | ✅ (added 28 mars) |
 | dspio(0x96, 0x3E, ZERO) | Boot init | Boot | ✅ |
+| dspio(0x96, 0x42-0x4C, ZERO) | Switch sequence | Boot | ✅ (added 28 mars) |
+| dspio(0x96, 0x62-0x6C, ZERO) | Boot + switch | Boot | ✅ |
+| dspio(0x96, 0x2A, ZERO) | Boot + switch | Boot | ✅ (added 28 mars) |
 | dspio(0x80, 0x08, EIGHT) | Boot init | Boot + select_out | ✅ |
-| dspio(0x32, 0x06, -42.5) | Boot init | Boot | ✅ (volume) |
-| dspio(0x32, 0x08, -42.5) | Boot init | Boot | ✅ (volume) |
+| dspio(0x80, 0x04, ONE) | select_out | select_out | ✅ |
+| dspio(0x8F, 0x02, ZERO) | Boot init | Boot | ✅ |
+| dspio(0x32, 0x06, vol) | Boot init | Boot | ✅ (added 28 mars) |
+| dspio(0x32, 0x08, vol) | Boot init | Boot | ✅ (added 28 mars) |
+| dspio(0x32, 0x04, ZERO) | Boot init | Boot | ✅ (added 28 mars) |
 | dspio(0x96, 0x32, 0.4) | Boot init | Boot | ✅ (tuning) |
 | dspio(0x96, 0x2E, 80.0) | Boot init | Boot | ✅ (tuning) |
+| dspio(0x37, 0x08, ONE) | Boot init | Boot | ✅ (loopback off) |
+| Effects loop (all modules) | Boot init | Boot | ✅ (restored 28 mars) |
+
+### 5.5 DSP DMA Registers
+
+| Register | Windows | Linux | Status |
+|----------|---------|-------|--------|
+| CHNLSTART (0x110FF0) | 0x00000007 | 0x00000007 | ✅ |
+| **ACTIVE (0x110FFC)** | **0x00000007** | **0x00000000 (forced to 7)** | ❌ firmware never sets it |
+
+### 5.6 Remaining Differences (28 mars soir)
+
+| Item | Windows | Linux | Priority |
+|------|---------|-------|----------|
+| **DSP DMA ACTIVE** | **0x07 (firmware sets it)** | **0x00 (forced from driver)** | **HIGH — root cause** |
+| **0xC0C I2S RUN** | **0x83 (DSP sets bit 7)** | **0x03 (DSP refuses RUN)** | **HIGH — symptom** |
+| NID 0x02 stream tag | 1 | 5 | MEDIUM — investigate |
+| 0xC00 I2S CTL | 0x02 | 0x01 | MEDIUM |
+| 0xC04 I2S LPIB | 0x80 | 0x00 | MEDIUM |
+| 0xC08 I2S flags | 0xC1 | 0xC7 | MEDIUM |
+| LED SBX | OFF (Direct Mode) | ON (always) | LOW |
+| Output Select default | Headphone | Speakers (0) | LOW — fixed via amixer |
 
 ---
 
-## 4. Missing Commands — Action Items
+## 6. Remaining Action Items (28 mars soir)
 
-### 4.1 Priority HIGH — Boot Init Params
+### 6.1 Priority HIGH
 
-**1. CHIPIO_PARAM_EX 0x18 = 0x14**
-- Sent twice: once before ASI=0x0F (Phase 7), once after playback stops (Phase 15)
-- Unknown purpose. Value 0x14 = 20 decimal.
-- Must be added to `ae9_setup_defaults()` after router writes, before ASI=0x0F.
+**1. Systematic CORB comparison**
+- Decode Windows boot Direct Mode (t=3→t_final) command by command
+- Map each to our Linux driver code
+- Find commands present in Windows but missing in Linux
+- Focus on the init sequence BETWEEN DSP download and first playback
 
-**2. CHIPIO_PARAM_SET 0x1C = 1 (then 0)**
-- Sent as pair: set to 1 (Phase 7), then reset to 0 (Phase 15)
-- Appears to be a "routing commit" toggle
-- Must be added after PARAM_EX 0x18.
-
-**3. dspio_set_uint_param(0x96, 0x75, FLOAT_ZERO)**
-- Output R channel unmute. We only send 0x74 (L channel).
-- Must be added alongside 0x74 in boot init and pcm_prepare.
-
-### 4.2 Priority MEDIUM — Potential Issues
-
-**4. NID 0x02 tag=1 (Windows) vs tag=5 (Linux)**
-- Windows always uses stream tag 1. Our framework assigns tag 5.
-- The DSP firmware may expect tag 1. The pcm_prepare writes tag to NID 0x15
-  which should override, but this is worth investigating if params fix fails.
-
-**5. 0xC00-0xC08 I2S stream descriptor differences**
+**2. Investigate 0xC00-0xC08 I2S descriptor differences**
 - 0xC00: Windows=0x02, Linux=0x01 (different CTL bits)
 - 0xC04: Windows=0x80, Linux=0x00 (LPIB position)
 - 0xC08: Windows=0xC1, Linux=0xC7 (extra flags in Linux)
 - These are written by `ae9_acm_bus_init()`. The values may be wrong.
 - The 0xC0C RUN bit (0x83) cannot be written from CPU — controlled by DSP.
 
-**6. 0x320 GPIO: Windows=0x0105 vs Linux=0x0104**
-- Windows keeps GPIO5+GPIO0 permanently. Our keepalive alternates GPIO5/GPIO4.
-- The keepalive timer writes `0x0105` then `0x0104` each cycle, causing GPIO5
-  to drop for microseconds between writes. This may not be an issue but should
-  be monitored.
+### 6.2 Priority MEDIUM
+
+**3. NID 0x02 tag=1 (Windows) vs tag=5 (Linux)**
+- Windows always uses stream tag 1. Our framework assigns tag 5.
+- The DSP firmware may expect tag 1.
+
+**4. dac2port readback bug**
+- DIAG reads 0x07 instead of 0xA1
+- Probably PARAM_GET readback corruption (STREAM_ID=0 set before read)
+- Need alternative readback method to verify
+
+**5. Output Select boot default**
+- Currently defaults to Speakers (0) instead of Headphone (1)
+- Need to force Headphone at boot for AE-9
 
 ---
 
-## 5. CA0113 MMIO Protocol (unchanged from 26 mars)
+## 7. CA0113 MMIO Protocol (unchanged from 26 mars)
 
-### 5.1 Sync + Command Protocol
+### 7.1 Sync + Command Protocol
 
 Windows performs a **sync before every CA0113 command** during playback:
 
@@ -365,7 +485,7 @@ Windows performs a **sync before every CA0113 command** during playback:
 5. CLEAR:   write 0x210=0x00
 ```
 
-### 5.2 CA0113 Sync Issue (Linux)
+### 7.2 CA0113 Sync Issue (Linux)
 
 After boot, the sync (0x210=0x7e/0x5a) returns 0x00 instead of 0xaa.
 Confirmed on 28 mars: sync fails even when bit 16 of 0x20c is 0.
@@ -374,9 +494,9 @@ as a workaround.
 
 ---
 
-## 6. Diagnostic Results (28 mars session)
+## 8. Diagnostic Results (28 mars sessions)
 
-### 6.1 8051 Firmware Status
+### 8.1 8051 Firmware Status
 
 - `VENDOR_CHIPIO_STATUS (0xF90)` returns 0x0 at ALL boot phases — this verb
   always returns 0 on the CA0132, it is NOT a health indicator.
@@ -386,28 +506,39 @@ as a workaround.
   (exram[0x0c]=0x0c, stream states=1,1,1).
 - `chipio_get_stream_control` works correctly during boot init.
 
-### 6.2 pcm_prepare Readback (working)
+### 8.2 pcm_prepare Readback (working)
 
 During playback, the pcm_prepare DIAG shows:
 ```
-dac2port=0x7 ASI=0xf s05=1(ex=20) s11=1(ex=34) s0c=1 s18=1 NID02 tag=0x50 fmt=0x11
+dac2port=0x7 ASI=0xf s05=1(ex=0c) s11=1(ex=34) s0c=1 s18=1 NID02 tag=0x50 fmt=0x31
+DSP DMA ACTIVE=0x00000007 CHNLSTART=0x00000007
 ```
 - ASI = 0x0F ✅ (holds during playback)
 - Stream 0x11 exram = 0x34 ✅ (allocated dynamically by pcm_prepare)
 - All 4 streams active ✅
-- dac2port readback = 0x07 (not 0xA1) — likely a PARAM_GET readback bug,
-  not the actual value. The packed PARAM_GET may return the wrong param.
+- ACTIVE = 0x07 ✅ (forced, stays)
+- CHNLSTART = 0x07 ✅
+- dac2port readback = 0x07 (not 0xA1) — likely a PARAM_GET readback bug
 
-### 6.3 I2S Stream Descriptor
+### 8.3 I2S Stream Descriptor
 
 - 0xC0C = 0x03 (LVI=3, no RUN bit) — write 0x83 from driver is ignored.
   The RUN bit is controlled by the DSP firmware, not directly writable.
 - The DSP firmware will set the RUN bit only when the audio pipeline is
   correctly configured (all streams, routing, and I2S clock ready).
 
+### 8.4 Stream 0x05 Lifecycle
+
+- Stream 0x05 = 1 after boot init (t=6.6s)
+- Stream 0x05 = 1 after effects loop (t=6.7s) — effects don't kill it
+- Stream 0x05 = 0 at first pcm_prepare (t=12.4s) — dies between boot and playback
+- Stream 0x05 = 1 after restart in pcm_prepare Phase 3 — stays active
+- Root cause of death: unknown, but not caused by effects loop or select_out
+- pcm_prepare restarts it successfully, so it's not the cause of silence
+
 ---
 
-## 7. Raw CORB Dump Files
+## 9. Raw CORB Dump Files
 
 | File | Location | Content |
 |------|----------|---------|
@@ -419,12 +550,17 @@ dac2port=0x7 ASI=0xf s05=1(ex=20) s11=1(ex=34) s0c=1 s18=1 NID02 tag=0x50 fmt=0x
 | corb_t25.txt | ~/corb_t25.txt | Playback cycling |
 | corb_t30.txt | ~/corb_t30.txt | Playback + volume changes |
 | corb_t_final.txt | ~/corb_t_final.txt | Steady-state playback |
+| corb_sbx_t5→t60 | ~/corb_sbx_t*.txt | 11 SBX boot dumps |
+| corb_before_switch.txt | ~/corb_before_switch.txt | SBX steady state baseline |
+| corb_after_direct.txt | ~/corb_after_direct.txt | After SBX→Direct switch |
+| corb_after_sbx.txt | ~/corb_after_sbx.txt | After Direct→SBX switch |
+| bar2_win_misc.txt | ~/bar2_win_misc.txt | BAR2 registers during Direct playback |
+| bar2_sbx.txt | ~/bar2_sbx.txt | BAR2 registers during SBX (identical) |
 | rirb_windows_boot.txt | ~/rirb_windows_boot.txt | RIRB responses (all 0x0) |
-| bar2_win_misc.txt | ~/bar2_win_misc.txt | BAR2 registers during playback |
 
 ---
 
-## 8. References
+## 10. References
 
 - CORB boot dumps (22 mars): `~/ae9_build/docs/corb_boot_1.txt` to `corb_boot_5.txt`
 - CORB playback dumps (26 mars): `~/ae9_build/docs/corb_during_play_26mars.txt`
