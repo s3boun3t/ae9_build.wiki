@@ -1,187 +1,107 @@
-# AE-9 CORB Boot Analysis — Windows vs Linux Init Comparison
+# Windows vs Linux Init Comparison — AE-9
 
-**Date initiale:** 22 mars 2026
-**Dernière mise à jour:** 28 mars 2026 (session soir)
-**Source:** 5 CORB dumps (22 mars) + 7 Direct Mode dumps + 11 SBX dumps + 3 switch dumps (28 mars)
-**CORB address:** 0x7ecc9000, 256 entries (circular buffer)
+**Last updated:** 29 mars 2026 (session après-midi)
 
 ---
 
-## Résumé exécutif
+## ChipIO Params
 
-L'analyse des CORB Windows a identifié de nombreuses différences avec notre driver Linux.
-La grande majorité ont été corrigées entre le 22 et le 28 mars. **Le problème restant est
-que le firmware DSP ne démarre pas son pipeline audio** (ACTIVE=0, 0xC0C refuse RUN bit).
-
----
-
-## Chronologie des dumps
-
-| Dump | Phase | Contenu principal |
-|------|-------|-------------------|
-| #1 | Très tôt (pré-driver) | Vide — CORB pas encore utilisé |
-| #2 | Init HDA (ctxhdb.sys) | Pin widget config, GET_PARAM enumeration, params inconnus (0xD3, 0xE0, 0xED, 0x14, 0x2E, 0x48) |
-| #3 | DSP download | Boucle répétitive de CHIPIO_STATUS read + firmware write (polling DSP ready) |
-| #4 | Post-DSP + playback setup | **CRITIQUE** — PLL, stream config, SCP volume, SET_STREAM_FORMAT, dac2port |
-| #5 | Playback + volume | Même séquence que #4 (confirmée), puis SCP volume writes et keepalive |
-
----
-
-## Découvertes critiques (22 mars → état 28 mars)
-
-### 1. NID 0x02 stream setup
-
-**Windows:**
-```
-NID 0x02 SET_STREAM_TAG = 1, ch = 0   (verb 0x706, val 0x10)
-NID 0x02 SET_STREAM_FORMAT = 0x0031    (verb 0x2, val = 32bit/48kHz/stereo)
-```
-
-**Linux (état actuel 28 mars):**
-- NID 0x02 est programmé par le framework HDA standard avec tag=5
-- Le format NID 0x02 est forcé à 0x0031 dans pcm_prepare ✅
-- Le pcm_prepare force aussi le format via VENDOR_CHIPIO_STREAM_FORMAT ✅
-
-**Différence restante:** stream tag = 1 (Windows) vs 5 (Linux). Le framework HDA assigne le tag automatiquement. À investiguer si le DSP firmware attend spécifiquement tag=1.
-
-### 2. dac2port = 0xA1 — RÉSOLU ✅
-
-**Windows (dump #4):**
-```
-NID 0x15 CHIPIO_WR_ADDR = 0x0D    (verb 0x717, val 0x0D)
-NID 0x15 CHIPIO_WR_DATA = 0xA1    (verb 0x718, val 0xA1)
-```
-
-**Linux:** `chipio_set_control_param(codec, 0x0d, 0xa1)` — envoyé dans select_out + pcm_prepare ✅
-
-Note : le readback DIAG montre 0x07 au lieu de 0xA1 — probablement un bug de la méthode PARAM_GET, pas la valeur réelle.
-
-### 3. Paramètres ChipIO inconnus du early boot (CtxHdb.sys)
-
-Windows écrit via PLL_PMU (verb 0x70D/0x70E/0x70C) des registres que notre driver ne touche pas au early boot :
-
-| Param ID | Valeur | Phase | Status |
-|----------|--------|-------|--------|
-| 0x55 | 0x19 | Init HDA | ❓ Non implémenté — early boot only |
-| 0xD3 | 0x18 | Init HDA | ❓ Non implémenté — early boot only |
-| 0xE0 | 0x18 | Init HDA | ❓ Non implémenté — early boot only |
-| 0xED | 0x18 | Init HDA | ❓ Non implémenté — early boot only |
-| 0x14 | 0x19 | Init HDA | ❓ Non implémenté — early boot only |
-| 0x2E | 0x19 | Init HDA | ❓ Non implémenté — early boot only |
-| 0x48 | 0x19 | Init HDA | ❓ Non implémenté — early boot only |
-
-**Note (28 mars):** Ces registres PLL_PMU sont écrits par CtxHdb.sys **avant** le download du firmware DSP. Ils configurent probablement les clocks internes du CA0132. Notre driver ne les écrit pas dans cette phase. Ce sont des candidats pour l'investigation de la prochaine session si la comparaison CORB systématique ne trouve rien d'autre.
-
-De plus, le early boot écrit aussi :
-```
-EXRAM[0xB0A4] = 0x00C2    ← implémenté (chipio_write 0x18B0A4 = 0xC2) ✅
-```
+| Param | Name | Windows | Linux | Status |
+|-------|------|---------|-------|--------|
+| 0x17 | ASI | 0x08 → 0x0F | 0x07 → 0x0F | ✅ final match |
+| 0x0D | DAC2PORT | 0xA1 | 0xA1 (written) | ✅ |
+| 0x7D | PARAM_7D | 0x15 | 0x15 | ✅ |
+| 0x90 | I2S_CH1 | 0x14 | 0x14 | ✅ |
+| 0x91 | I2S_CH2 | 0x14 | 0x14 | ✅ |
+| 0xFC | PIPELINE | 0x07 | 0x07 | ✅ |
+| 0x24 | SPK_ROUTE | 0x08 | 0x08 | ✅ |
+| 0x18 | STREAM_ID | 0x14 | 0x14 | ✅ |
+| 0x1C | STREAM_CTRL | 1 → 0 | 1 → 0 | ✅ |
+| 0x1B | CHANNELS | 2 | 2 | ✅ |
+| **0x1D** | **PARAM_1D** | **0xD0 → 0 (stream 0x05), 3 (select_out)** | **0xD0 → 0 (added 29 mars)** | ⚠️ val=3 not sent |
+| **0x1E** | **CPSR** | **0x09 → 0x0B** | **0x09 → 0x0B (added 29 mars)** | ✅ |
 
 ---
 
-## Séquence Windows playback complète (dump #4, reconstruit)
+## HCI Memory Writes
 
-```
-Phase 1: Pin widget & PLL
-  NID 0x0F  PIN_WIDGET_CTL = 0x00 (disable)           ✅ select_out
-  NID 0x10  PIN_WIDGET_CTL = 0xC0 (HP out enable)     ✅ select_out
-  NID 0x02  SET_STREAM_TAG  tag=1, ch=0               ⚠️ tag=5 en Linux
-  CHIPIO_WRITE param[0x17] = 0x08                      ✅ ASI initial
-  PLL_PMU reg 0x40 = 0xC7                              ✅ ae9_post_dsp_pll_setup
-  PLL_PMU reg 0x42 = 0xCD                              ✅
-  PLL_PMU reg 0x41 = 0xCE                              ✅
-
-Phase 2: ChipIO memory writes (0x189xxx)
-  MEM[0x189000] = 0x0001F100                           ✅
-  MEM[0x189004] = 0x0001F100                           ✅
-  MEM[0x189008] = 0x0001F100                           ✅
-  MEM[0x189024] = 0x00008005                           ✅ (corrigé 28 mars)
-  MEM[0x189028] = 0x0002000F                           ✅
-
-Phase 3: Stream routing
-  CHIPIO SET param_0x7D = 0x15                         ✅ pcm_prepare
-  chipio_write(0x190060, 0x00014000)                   ✅ pcm_prepare
-  chipio_write(0x190064, 0x00014101)                   ✅ pcm_prepare
-  CHIPIO SET param_0x90 = 0x14                         ✅ pcm_prepare
-  CHIPIO SET param_0x91 = 0x14                         ✅ pcm_prepare
-  chipio_write(0x19042C, 0x00000001)                   ✅ pcm_prepare
-  CHIPIO SET param_0xFC = 0x07                         ✅ pcm_prepare
-
-Phase 4: Stream source/dest + DAC output
-  CHIPIO_WRITE param[0x18] = 0x14                      ✅ (ajouté 28 mars)
-  CHIPIO PARAM_SET 0x1C = 1                            ✅ (ajouté 28 mars)
-  CHIPIO_WRITE param[0x17] = 0x0F (ASI Direct Mode)   ✅
-  NID 0x02 SET_AMP OUT L/R unmute gain=0x5A           ✅ select_out
-  NID 0x03 SET_AMP OUT L/R unmute gain=0x5A           ✅ select_out
-  NID 0x04 SET_AMP OUT L/R unmute gain=0x5A           ✅ select_out
-
-Phase 5: SCP volume (NID 0x16 DSP writes)
-  DSP module 0x32 reg 0x06 (volume L)                 ✅ (ajouté 28 mars)
-  DSP module 0x32 reg 0x08 (volume R)                 ✅ (ajouté 28 mars)
-  DSP module 0x32 reg 0x04 (balance)                  ✅ (ajouté 28 mars)
-
-Phase 6: Final
-  DSP module 0x96 reg 0x74 = ZERO (output unmute)     ✅
-  DSP module 0x96 reg 0x75 = ZERO (output R unmute)   ✅
-  CHIPIO_WRITE param[0x0D] = 0xA1 (dac2port HP)       ✅
-  NID 0x02 SET_STREAM_FORMAT = 0x0031                  ✅ pcm_prepare
-  SCP_TRIGGER ×3                                       ✅ (via dspio_scp)
-  CHIPIO PARAM_SET 0x1C = 0 (routing commit reset)    ✅ (ajouté 28 mars)
-```
+| Address | Windows | Linux | Status |
+|---------|---------|-------|--------|
+| 0x189000 | 0x0001F100 | 0x0001F100 | ✅ |
+| 0x189004 | 0x0001F100 | 0x0001F100 | ✅ |
+| 0x189008 | 0x0001F100 | 0x0001F100 | ✅ |
+| 0x189024 | 0x00008005 | 0x00008005 | ✅ |
+| 0x189028 | 0x0002000F | 0x0002000F | ✅ |
 
 ---
 
-## Comparaison critique : Windows vs Linux (état 28 mars soir)
+## Router Writes (chipio_write)
 
-| Étape | Windows | Linux | Status |
-|-------|---------|-------|--------|
-| Stream widget | NID 0x02 | NID 0x02 (framework) + NID 0x15 (ChipIO) | ✅ |
-| Stream tag | 1 | 5 | ⚠️ À investiguer |
-| Stream format | 0x0031 (stereo 32-bit) | 0x0031 (forcé dans pcm_prepare) | ✅ |
-| dac2port | 0xA1 | 0xA1 | ✅ |
-| PLL regs 40/42/41 | C7/CD/CE | C7/CD/CE | ✅ |
-| MEM 0x189000-0x189008 | 0x0001F100 | 0x0001F100 | ✅ (corrigé) |
-| MEM 0x189024 | 0x00008005 | 0x00008005 | ✅ (corrigé) |
-| param 0x90 | 0x14 | 0x14 | ✅ (ajouté) |
-| param 0x91 | 0x14 | 0x14 | ✅ (ajouté) |
-| param 0x7D | 0x15 | 0x15 | ✅ (ajouté) |
-| param 0xFC | 0x07 | 0x07 | ✅ (ajouté) |
-| param 0x18 | 0x14 | 0x14 | ✅ (ajouté 28 mars) |
-| param 0x1C | 1→0 | 1→0 | ✅ (ajouté 28 mars) |
-| NID 0x02 SET_AMP | unmute L/R gain=0x5A | unmute L/R gain=0x5A | ✅ |
-| NID 0x10 PIN_CTL | 0xC0 (HP out) | 0xC0 | ✅ |
-| SCP volume 0x32 | -42.5 dB init | FLOAT_ZERO (0 dB) | ✅ (ajouté 28 mars) |
-| SCP mutes 0x42-0x4C | ZERO (off) | ZERO (off) | ✅ (ajouté 28 mars) |
-| SCP mutes 0x62-0x6C | ZERO (off) | ZERO (off) | ✅ |
-| SCP output 0x96/0x74+75 | ZERO (unmute) | ZERO (unmute) | ✅ |
-| SCP config 0x80/0x08 | EIGHT (2.0ch) | EIGHT | ✅ |
-| Effects loop | Loaded at boot | Loaded at boot | ✅ (restauré 28 mars) |
-| Handshake 0x208 | réussi | workaround post-handshake | ✅ (contourné) |
-| **DSP DMA ACTIVE** | **0x07 (firmware)** | **0x00 (forcé à 0x07)** | **❌ ROOT CAUSE** |
-| **0xC0C I2S RUN** | **0x83 (firmware)** | **0x03 (firmware refuse)** | **❌ SYMPTÔME** |
-| **0xC00 I2S CTL** | **0x02** | **0x01** | **⚠️ À investiguer** |
-| **0xC04 I2S LPIB** | **0x80** | **0x00** | **⚠️ À investiguer** |
-| **0xC08 I2S flags** | **0xC1** | **0xC7** | **⚠️ À investiguer** |
-| LED SBX | OFF | ON | ⚠️ Cosmétique |
-
-**Bilan : 25 items corrigés ✅, 2 root cause ❌, 4 à investiguer ⚠️**
+| Address | Windows | Linux | Status |
+|---------|---------|-------|--------|
+| **0x190060** | **0x40000001** | **0x40000001** | ✅ corrected 29 mars |
+| **0x190064** | **0x41010001** | **0x41010001** | ✅ corrected 29 mars |
+| **0x19042C** | **0x00010000** | **0x00010000** | ✅ corrected 29 mars |
+| **0x18b008** | **0x00f00000** | **0x00f00000** | ✅ corrected 29 mars |
 
 ---
 
-## Prochaines actions (session suivante)
+## SCP DSP Commands (NID 0x16)
 
-1. **Comparaison systématique CORB** — décoder le boot Direct Mode Windows commande par commande et mapper chaque verb au code Linux
-2. **Investiguer 0xC00/0xC04/0xC08** — les valeurs I2S descriptor diffèrent, possiblement la cause du refus du RUN bit
-3. **Stream tag 1 vs 5** — vérifier si le firmware DSP attend tag=1
-4. **PLL_PMU early boot** (0x55, 0xD3, 0xE0, 0xED) — registres écrits par CtxHdb.sys avant le DSP download, jamais implémentés
+| SCP Command | Windows (source) | Linux | Status |
+|-------------|---------|-------|--------|
+| dspio(0x96, 0x74, ZERO) | Every cycle | Boot + pcm_prepare | ✅ |
+| dspio(0x96, 0x75, ZERO) | Boot | Boot | ✅ |
+| dspio(0x96, 0x3E, ZERO) | Boot | Boot | ✅ |
+| dspio(0x96, 0x42-0x4C, ZERO) | Switch | Boot | ✅ |
+| dspio(0x96, 0x62-0x6C, ZERO) | Boot + switch | Boot | ✅ |
+| dspio(0x96, 0x2A, ZERO) | Boot | Boot | ✅ |
+| dspio(0x80, 0x08, EIGHT) | Boot | Boot | ✅ |
+| dspio(0x80, 0x04, ONE→EIGHT) | select_out | select_out | ✅ |
+| dspio(0x8F, 0x01, ZERO) | Boot | Boot | ✅ |
+| dspio(0x32, 0x03, vol) | Boot | Boot | ✅ |
+| dspio(0x32, 0x04, vol) | Boot | Boot | ✅ |
+| dspio(0x32, 0x02, ZERO) | Boot | Boot | ✅ |
+| dspio(0x37, 0x08, ONE) | Boot | Boot | ✅ |
+| dspio(0x37, 0x06, FLOAT_THREE) | corb_t6 pre-play | Boot (added 29 mars) | ✅ |
+| dspio(0x37, 0x02, FLOAT_ZERO) | corb_t6 pre-play | Boot (added 29 mars) | ✅ |
+| dspio(0x37, 0x04, FLOAT_THREE) | corb_t6 pre-play | Boot (added 29 mars) | ✅ |
+| **dspio(0x80, 0x00, FLOAT_THREE)** | **corb_windows_boot** | **MISSING** | ❌ |
+| **dspio(0x80, 0x7b, FLOAT_ZERO/ONE)** | **corb_windows_boot** | **MISSING** | ❌ |
+| **dspio(0x95, 0x00/0x08/0x14/0x26/0x58, ZERO)** | **corb_windows_boot** | **MISSING** | ❌ |
+| **dspio(0x47, 0x00, ZERO)** | **corb_windows_boot** | **MISSING** | ❌ |
 
 ---
 
-## Références
+## DSP DMA Registers
 
-- CORB boot dumps (22 mars): `~/ae9_build/docs/corb_boot_1.txt` to `corb_boot_5.txt`
-- CORB boot Direct Mode (28 mars): `~/corb_t3.txt` to `~/corb_t_final.txt`
-- CORB boot SBX (28 mars): `~/corb_sbx_t5.txt` to `~/corb_sbx_t60.txt`
-- CORB switch (28 mars): `~/corb_before_switch.txt`, `~/corb_after_direct.txt`, `~/corb_after_sbx.txt`
-- Analyse détaillée: `AE9_CORB_Verbs_Analysis.md`
-- Driver source: `~/ae9_build/build/ca0132.c`
+| Register | Windows | Linux | Status |
+|----------|---------|-------|--------|
+| CHNLSTART (0x110FF0) | 0x00000007 | 0x00000007 | ✅ |
+| **ACTIVE (0x110FFC)** | **0x00000007 (firmware)** | **0x00000000 (forced to 7)** | ❌ |
+| **ch0 (HDA→DSP)** | **advances** | **advances** | ✅ |
+| **ch1 (DSP→DAC)** | **advances** | **FROZEN 0x00010001** | ❌ |
+| **ch2 (DSP→I2S)** | **advances** | **FROZEN 0x00010001** | ❌ |
+
+---
+
+## BAR2 / I2S Registers
+
+| Register | Windows | Linux | Status |
+|----------|---------|-------|--------|
+| 0x01C | 0x00880480 | 0x00880480 | ✅ |
+| **0xC0C** | **0x83 (RUN bit set by DSP)** | **0x03 (no RUN bit)** | ❌ DSP refuses |
+
+---
+
+## Remaining Differences (priorité)
+
+| Item | Windows | Linux | Priorité |
+|------|---------|-------|----------|
+| **dspio(0x80, 0x00, FLOAT_THREE)** | **Sent at boot** | **Never sent** | **HAUTE** |
+| **Module 0x95 reqs** | **Sent at boot** | **Never sent** | **MOYENNE** |
+| **dspio(0x80, 0x7b)** | **Sent** | **Never sent** | **MOYENNE** |
+| **dspio(0x47, 0x00)** | **Sent** | **Never sent** | **BASSE** |
+| DSP DMA ACTIVE | Firmware sets 7 | Forced from driver | ROOT CAUSE |
+| 0xC0C RUN bit | DSP sets 0x83 | DSP refuses | SYMPTOM |
+| PARAM_1D=3 in select_out | Sent before ASI=0x0f | Not sent | BASSE |
