@@ -10,11 +10,11 @@ Native Linux support for the Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 11
 🔴 Silence — DSP DMA ch1/ch2 gelés. DSP reçoit audio (ch0 avance), firmware tourne (DBGCTL change, ACTIVE=7), mais ne produit aucune sortie. 0xC0C=0x03 (pas de RUN bit).
 Fixes appliqués cette session :
 
-Router writes corrigés (0x190060=0x40000001, 0x190064=0x41010001, 0x19042C=0x00010000)
-0x18b008 corrigé (0x00f00000, pas 0x000000f0)
-Module 0x37 reqs 0x06/0x02/0x04 = FLOAT_THREE ajoutés au boot
-Params 0x1D/0x1E ajoutés dans pcm_prepare (stream 0x05 reconfigure)
-Stream tag=1 testé en live → éliminé comme cause
+-Router writes corrigés (0x190060=0x40000001, 0x190064=0x41010001, 0x19042C=0x00010000)
+-0x18b008 corrigé (0x00f00000, pas 0x000000f0)
+-Module 0x37 reqs 0x06/0x02/0x04 = FLOAT_THREE ajoutés au boot
+-Params 0x1D/0x1E ajoutés dans pcm_prepare (stream 0x05 reconfigure)
+-Stream tag=1 testé en live → éliminé comme cause
 
 Piste suivante : dspio(0x80, 0x00, FLOAT_THREE) identifié dans corb_windows_boot — pas encore testé.
 ## Navigation
