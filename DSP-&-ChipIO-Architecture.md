@@ -2,6 +2,8 @@
 
 Complete technical reference for the CA0132 DSP, 8051 microcontroller, ChipIO audio router, and stream management as it applies to the Sound Blaster AE-9 Linux driver.
 
+**Last updated:** 31 mars 2026
+
 ---
 
 ## 1. Hardware Block Diagram
@@ -59,11 +61,29 @@ The CA0132 contains an Intel 8051-compatible microcontroller that:
 
 **Key finding (session 23 mars):** NID 0x15 `SET_CHANNEL_STREAMID` is received by the 8051 but takes **no action**. The 8051 reads the verb, checks the type, and returns without configuring any stream. Stream setup is done entirely through ChipIO verbs (PARAM_EX).
 
+**8051 idle loop functions (confirmed via chipio-simulator, 31 mars):**
+
+| Address | Function |
+|---------|----------|
+| 0x6d87 | Check verb buffer count (IRAM[0x79]) |
+| 0x77cf | Timer/keepalive handler |
+| 0xfbfa | I2C/peripheral poll |
+| 0x7c57 | Reads xram[0x1316] and xram[0x1318] — stream-ready flags? |
+| 0x194f | Jump table dispatcher (verb handler entry) |
+| 0x14b2 | NOP/store (SCP header first word) |
+| 0x41bc | SCP handler entry for module 0x80 req 0x04 |
+
+**xram[0x1316] and xram[0x1318]** are read every idle loop iteration by function 0x7c57.
+Both are 0x00 in the Linux save-state. Setting them to 0x01 manually does not change
+the function's behavior (RET immediately in both cases). Their purpose is unknown.
+
 ### 2.2 The Quartet DSP
 
 A 4-core 32-bit TIMD (Thread Interleaved Multiple Data) processor. Each core has two data paths, allowing 8 simultaneous math operations.
 
-**Firmware:** `ctefx-desktop.bin` — identical for SBZ, AE-5, AE-7, AE-9. Loaded by `ca0132_download_dsp()`. Once loaded, all audio is routed through the DSP's DMA controllers.
+**Firmware:** `ctefx-desktop.bin` — 655856 bytes, 7 MXFL sections, DEADBEEF end marker.
+AE-9-specific file installed at `/lib/firmware/ctefx-desktop.bin`.
+Loaded by `ca0132_download_dsp()`. Once loaded, all audio is routed through the DSP's DMA controllers.
 
 **Memory map:**
 - XRAM: 0x0000–0xDFFF (32-bit words)
@@ -120,16 +140,38 @@ Each ChipIO stream has a contiguous range of router entries. The 8051 XRAM track
 | ... | ... | (12 channels total) |
 | 0x19005C | 0x0001EDCB | ED→CB |
 
-**Stream 0x18 (DSP→I2S ACM) — 6 entries at 0x190080:**
+**Stream 0x18 (DSP→I2S ACM) — 6 entries at 0x1900A0:**
 
 | Offset | Value | Source→Dest |
 |--------|-------|-------------|
-| 0x190080 | 0x000150C0 | 50→C0 |
-| 0x190084 | 0x000151C1 | 51→C1 |
-| 0x190088 | 0x000160C2 | 60→C2 |
-| 0x19008C | 0x000161C3 | 61→C3 |
-| 0x190090 | 0x000170C4 | 70→C4 |
-| 0x190094 | 0x000171C5 | 71→C5 |
+| 0x1900A0 | 0x000150C0 | 50→C0 |
+| 0x1900A4 | 0x000151C1 | 51→C1 |
+| 0x1900A8 | 0x000160C2 | 60→C2 |
+| 0x1900AC | 0x000161C3 | 61→C3 |
+| 0x1900B0 | 0x000170C4 | 70→C4 |
+| 0x1900B4 | 0x000171C5 | 71→C5 |
+
+**Stream 0x05 (HDA→DSP) — 6 entries at 0x190080:**
+
+| Offset | Value | Source→Dest |
+|--------|-------|-------------|
+| 0x190080 | 0x0001B000 | B0→00 |
+| 0x190084 | 0x0001A001 | A0→01 |
+| 0x190088 | 0x0001B8B0 | B8→B0 |
+| 0x19008C | 0x0001A8A0 | A8→A0 |
+| 0x190090 | 0x000140B8 | 40→B8 |
+| 0x190094 | 0x000141A8 | 41→A8 |
+
+### 3.5 Playback Router Writes (pcm_prepare — corrected 29 mars)
+
+These writes are sent at every pcm_prepare AND were corrected from wrong values:
+
+| Address | Correct Value | Old (wrong) Value |
+|---------|--------------|-------------------|
+| 0x190060 | **0x40000001** | 0x00014000 |
+| 0x190064 | **0x41010001** | 0x00014101 |
+| 0x19042C | **0x00010000** | 0x00000001 |
+| 0x18b008 | **0x00f00000** | 0x000000f0 |
 
 ---
 
@@ -142,20 +184,17 @@ Each ChipIO stream has a contiguous range of router entries. The 8051 XRAM track
 | 0x0c | DSP→DAC (rear) | — | — | 12 | 0 | Output to ES9038PRO |
 | 0x03 | Analog Mic 1 | — | — | 2 | 1 | ADC input |
 | 0x04 | Analog Mic 2 | — | — | 2 | 2 | ADC input |
-| 0x05 | HDA→DSP | 0x43 | 0xd0 | 2 | **none** | Audio from HDA link to DSP. Does NOT get a DMA channel. |
-| 0x18 | DSP→I2S (ACM) | 0x09 | 0xd1 | 6 | **none** | Output to ES9038Q2M via HDMI cable |
+| 0x05 | HDA→DSP | 0x43 | 0xd0 | 2 | **none** | Audio from HDA link to DSP |
+| 0x18 | DSP→I2S (ACM) | 0x09 | 0xd1 | 6 | **none** | Output to ES9038Q2M via HDMI |
 | 0x11 | HDA→DSP (alt) | 0x40 | 0x10 | 2 | **none** | Secondary HDA input (exram=0x34) |
 
 ### 4.2 Stream Descriptor Area (HCI 0x189000)
 
-Each stream has an 8-byte descriptor at `0x189000 + stream_id × 8`.
-
-| Offset | Content | AE-9 Boot Value |
-|--------|---------|-----------------|
-| +0x00 | Config word 1 | 0x0001F100 (streams 0-2) |
-| +0x04 | Config word 2 (includes HDA StreamFmt) | varies |
-
-**Critical finding:** After `ca0132_alt_start_dsp_audio_streams()` stop/start cycle, all descriptors at 0x189060 (stream 0x0c) revert to **0x00000000**. The 8051 clears them on stop and does not fully restore them on restart.
+| Address | Content | Value |
+|---------|---------|-------|
+| 0x189000/04/08 | Config word 1 | 0x0001F100 |
+| 0x189024 | Stream config | 0x00008005 |
+| 0x189028 | Stream config 2 | 0x0002000F |
 
 ### 4.3 EXRAM Offset Table (XRAM 0x1570–0x159C)
 
@@ -163,44 +202,22 @@ Each byte is the starting router offset for a stream. `0xFF` = not allocated.
 
 | XRAM Addr | Stream | Typical Value |
 |-----------|--------|---------------|
-| 0x1584 | 0x0c (DSP→DAC) | 0x0C or 0x14 |
-| 0x157D | 0x05 (HDA→DSP) | 0x0C (when active) |
-| 0x1590 | 0x18 (DSP→I2S) | 0x20 |
+| 0x1584 | 0x0c (DSP→DAC) | 0x0C |
+| 0x157D | 0x05 (HDA→DSP) | 0x20 (when active) |
+| 0x1590 | 0x18 (DSP→I2S) | 0x28 |
 | 0x1589 | 0x11 (HDA→DSP alt) | 0x34 |
 
-### 4.4 Control Parameters (ctrl commands in 8051 console)
+### 4.4 Control Parameters
 
 | ID | Name | AE-9 Value | Description |
 |----|------|-----------|-------------|
-| 0x0D | dac2port | 0xA1 | Output routing: 0xA1=headphone, 0xA4=speakers |
-| 0x0E | mpce0 | 0x00 | Play Enhancement: 0=off, 1=on |
-| 0x0F | ASI | 0x0F | Audio Stream Input config (Direct Mode, 6ch) |
-| 0x18 | sid | — | Last configured stream ID |
-| 0x19 | scp | — | Last configured source connection |
-| 0x1A | dcp | — | Last configured dest connection |
-| 0x1B | sch | — | Last configured channel count |
-| 0x1C | sctl | — | Last stream control state (0=stop, 1=start) |
-| 0x1E | cpsr | — | Connection rate |
-
-### 4.5 Control Flags (flag commands)
-
-| Bit | Name | AE-9 Value | Description |
-|-----|------|-----------|-------------|
-| 0x00 | cmgr | ON | Connection manager |
-| 0x01 | dma | ON | DMA transfer enable |
-| 0x02 | idle | OFF | Idle mode |
-| 0x03 | tracker | ON | Stream tracker |
-| 0x04 | spdif2 | OFF* | SPDIF2/I2S output. **Reference had ON** |
-| 0x08 | dac96k | ON | DAC 96kHz mode |
-| 0x09 | dsp96k | ON | DSP 96kHz mode |
-| 0x0A | src196m | ON | SRC clock 196MHz |
-| 0x0B | src96k | ON | SRC rate 96kHz |
-| 0x0C | decloop | ON | Decode loop |
-| 0x16 | asi96k | ON | ASI 96kHz |
-| 0x17 | dpctrl | ON | DAC port control |
-| 0x18 | csok | ON | Control stop OK |
-
-*Note: SPDIF2OUT flag difference between reference dump (ON) and current driver (OFF) — investigated but setting it ON did not restore audio.
+| 0x0D | dac2port | 0xA1 | Output routing: 0xA1=headphone |
+| 0x0E | mpce0 | 0x00 | Play Enhancement off |
+| 0x17 | ASI | 0x0F | Audio Stream Input — Direct Mode |
+| 0x18 | PARAM_18 | 0x14 | Sent before ASI switch |
+| 0x1C | PARAM_1C | 1→0 | Routing commit toggle |
+| 0x1D | PARAM_1D | 0xD0→0 | Stream reconfigure param (added 29 mars) |
+| 0x1E | CPSR | 0x09→0x0B | Connection rate (added 29 mars) |
 
 ---
 
@@ -212,56 +229,47 @@ The Quartet DSP has 12 DMA controllers (channels 0–11) mapped to HCI addresses
 
 ### 5.2 Per-Channel Registers (spacing 0x10)
 
-| HCI Offset | DSP Reg | Name | Description |
-|------------|---------|------|-------------|
-| 0x110F00 + ch×0x10 | 0x3C0 + ch×4 | DMACFG | Config (address, direction, loop) |
-| 0x110F04 + ch×0x10 | — | DSPADROFS | DSP address offset |
-| 0x110F08 + ch×0x10 | — | XFRCNT | Transfer count (BCNT:CCNT) |
-| 0x110F0C + ch×0x10 | — | IRQCNT | Interrupt count |
+| HCI Offset | Name | Description |
+|------------|------|-------------|
+| 0x110F08 + ch×0x10 | XFRCNT | Transfer count (BCNT:CCNT) — use to verify DMA activity |
 
 ### 5.3 Global Registers
 
-| HCI Offset | DSP Reg | Name | Description |
-|------------|---------|------|-------------|
-| 0x110FC0 + ch×4 | 0x3F0 + ch | AUDCHSEL | Audio channel selection bitmask |
-| **0x110FF0** | 0x3FC | **CHNLSTART** | **Channel start bitmask** (bit N=1 → channel N running) |
-| 0x110FF8 | 0x3FE | CHNLPROP | Channel properties |
-| **0x110FFC** | 0x3FF | **ACTIVE** | **Active auto-reset** (must be non-zero for DMA to transfer) |
+| HCI Offset | Name | Description |
+|------------|------|-------------|
+| **0x110FF0** | **CHNLSTART** | Channel start bitmask |
+| **0x110FFC** | **ACTIVE** | Active auto-reset (must be non-zero for DMA to transfer) |
 
-### 5.4 DMACFG Bit Fields
+### 5.4 AE-9 DMA State (confirmed 29-31 mars — DEFINITIVE)
 
-| Bits | Name | Description |
-|------|------|-------------|
-| 16:0 | DBADR | DMA base address in DSP XRAM |
-| 17 | LP | Loop mode |
-| 18 | AINCR | Address auto-increment |
-| **19** | **DWR** | **Direction: 0=read from XRAM (output), 1=write to XRAM (input)** |
-| 23:20 | AJUMP | Address jump value |
-| 25:24 | AMODE | Address mode |
-| 26 | LK | Lock |
+| Channel | Register | Linux | Windows | Status |
+|---------|----------|-------|---------|--------|
+| ch0 HDA→DSP | XFRCNT 0x110F08 | **ADVANCES** | advances | ✅ audio enters DSP |
+| ch1 DSP→DAC | XFRCNT 0x110F18 | **FROZEN 0x00010001** | advances | ❌ DSP produces nothing |
+| ch2 DSP→I2S | XFRCNT 0x110F28 | **FROZEN 0x00010001** | advances | ❌ DSP produces nothing |
+| CHNLSTART | 0x110FF0 | 0x00000007 | 0x00000007 | ✅ |
+| ACTIVE | 0x110FFC | 0x00000000 (forced to 7) | 0x00000007 | ❌ firmware never sets it |
+| DBGCTL | 0x100E30 | **CHANGES between reads** | changes | ✅ DSP cores executing |
 
-### 5.5 AE-9 DMA State (confirmed during playback)
+**Root cause (definitive):** The DSP receives audio data (ch0 advances) and its cores
+execute firmware code (DBGCTL changes), but the firmware's internal processing pipeline
+does not produce output. ch1 and ch2 DMA remain frozen regardless of SCP commands sent.
 
-| Channel | DMACFG | Direction | XFRCNT | Stream |
-|---------|--------|-----------|--------|--------|
-| 0 | 0x029E6744 | Output (DWR=0) | 0x000F000F | 0x0c (DSP→DAC) |
-| 1 | 0x0246BA4A | Output (DWR=0) | 0x00010001 | 0x03 (mic1) |
-| 2 | 0x0005BE44 | Output (DWR=0) | 0x00010001 | 0x04 (mic2) |
-| 3 | 0x00000000 | Not configured | 0x00000000 | — |
+**Eliminated causes:**
+- Stream tag=1 vs 5 — tested live, no effect
+- Effects disable / FLOAT_ONE / 2-phase MASTERCONTROL — no effect
+- Router write values — corrected, still frozen
+- SCP module values — corrected (0x32 reqs, 0x8F req, 0x80/0x04 value) — still frozen
+- Missing modules 0x80/0x00, 0x95, 0x47, 0x80/0x7b — added, still frozen
+- Phase A ChipIO NID 0x15 comparison — all match Windows exactly
 
-**CHNLSTART = 0x00000007** (channels 0,1,2 started)
-**ACTIVE = 0x00000000** ← **ROOT CAUSE: DSP firmware never sets ACTIVE**
+### 5.5 0xC0C (I2S RUN bit)
 
-### 5.6 Critical Finding (session 23 mars)
-
-- CHNLSTART=0x07 means channels 0-2 are "started" by the 8051
-- ACTIVE=0x00 means the DSP firmware has not activated auto-reset
-- Forcing ACTIVE=0x07 via `hci 0x110ffc 0x00000007` causes XFRCNT to advance (DMA transfers data)
-- But audio still does not play — all 3 active channels are **outputs** (DWR=0), no input channel exists
-- The HDA→DSP audio path does NOT use a DMA channel. Data enters the DSP via the HDA link directly.
-- Windows never writes to 0x110xxx — the DSP firmware configures DMA channels internally
-- The firmware activates ACTIVE automatically under Windows but not under Linux
-- **Root cause hypothesis: the DSP firmware processing pipeline is not initialized correctly, preventing it from consuming HDA input data and producing output**
+- Linux: 0x03 (no RUN bit)
+- Windows: 0x83 (RUN bit set by DSP firmware)
+- CPU writes of 0x83 are silently ignored by hardware
+- The DSP firmware sets bit 7 only when its internal pipeline is correctly established
+- This is a **symptom**, not a cause
 
 ---
 
@@ -275,41 +283,19 @@ The Quartet DSP has 12 DMA controllers (channels 0–11) mapped to HCI addresses
 | 0x100 | 1 | Clock control | varies |
 | 0x304 | 1 | Clock ramp | 0x3F→0x7F→0xFF |
 | 0x320 | 2 | GPIO (bit 5 = DAC power) | 0x0105 |
-| 0x400 | 4 | **Stream type 0 enable** | 0x01 |
-| 0x408 | 4 | **Stream interrupt enable** | 0x01 |
-| 0x40C | 4 | **Stream activate** | 0x01 |
-| 0x410 | 4 | **Stream parameter** | 0x14 |
-| 0x42C–0x4FC | 4 | Stream interrupt clear (×8) | 0x00 |
+| 0x400–0x4FC | 4 | Stream interrupt zone | (init table) |
 | 0x200–0x210 | 4 | CA0113 command interface | (handshake) |
 | 0x800–0x860 | 4 | CA0113 status/group/data | (commands) |
 | 0xC00–0xC0C | 4 | I2C controller (ACM packets) | (keepalive) |
 
-### 6.2 Registers NOT Written by Windows
+### 6.2 BAR2 Windows vs Linux (confirmed 29 mars)
 
-- **0x110000–0x110FFF** (DSP DMA) — configured by firmware internally
-- **0x100000–0x100FFF** (DSP core status) — read-only
-- **0x400000+** (DSP XRAM) — not accessible via BAR2
-
-### 6.3 Stream Interrupt Zone (0x400–0x4FC) — Missing in Linux
-
-This zone is written by Windows at the very start of init but **never** by our Linux driver. Per Fernando's analysis (section 5.2), this configures the Creative 5-stream architecture. Without it, the DSP may not know how to route audio between streams.
-
-```
-0x400 = 0x01    Stream type 0: enable
-0x42C = 0x00    Stream 0 interrupt: clear
-0x46C = 0x00    Stream 1 interrupt: clear
-0x4AC = 0x00    Stream 2 interrupt: clear
-0x4EC = 0x00    Stream 3 interrupt: clear
-0x43C = 0x00    Stream 0 aux: clear
-0x47C = 0x00    Stream 1 aux: clear
-0x4BC = 0x00    Stream 2 aux: clear
-0x4FC = 0x00    Stream 3 aux: clear
-0x408 = 0x01    Stream interrupt enable
-0x410 = 0x14    Stream parameter
-0x40C = 0x01    Stream activate
-```
-
-Tested live (session 23 mars): writing these values did not immediately fix audio, but may be necessary as part of the complete init sequence.
+| Register | Windows | Linux | Analysis |
+|----------|---------|-------|----------|
+| 0x01C | 0x00880480 | 0x00880480 | ✅ |
+| 0x208 | 0xffffff80 | 0xffffff80 | ✅ BOTH identical — token is normal |
+| 0x20C | 0x00800005 | 0x00800005 | ✅ |
+| 0xC0C | **0x83 (RUN bit)** | **0x03 (no RUN)** | ❌ DSP sets RUN only under Windows |
 
 ---
 
@@ -319,63 +305,46 @@ Tested live (session 23 mars): writing these values did not immediately fix audi
 
 SCP is the communication protocol between the 8051 and the DSP Quartet. Commands are sent via NID 0x16 (DSP widget) using HDA verbs.
 
-### 7.2 Command Format
+### 7.2 Key DSP Modules (AE-9 values — corrected 29-31 mars)
+
+| Module | Name | Key Parameters | Status |
+|--------|------|----------------|--------|
+| 0x32 | Volume | **0x03**: vol L, **0x04**: vol R, **0x02**: balance | ✅ reqs corrected 30 mars |
+| 0x37 | Loopback | 0x08=ONE (off), **0x06/0x02/0x04=FLOAT_THREE** | ✅ added 29 mars |
+| 0x47 | Unknown | 0x00=ZERO | ✅ added 31 mars |
+| 0x80 | MASTERCONTROL | **0x00=FLOAT_THREE**, 0x7b=ZERO, 0x04=FLOAT_EIGHT, 0x08=FLOAT_EIGHT | ✅ 0x00 added 31 mars |
+| 0x8F | Input/EQ | **req 0x01**=ZERO (not 0x02) | ✅ corrected 30 mars |
+| 0x95 | Unknown EQ/routing | 0x00/0x08/0x14/0x26/0x58=ZERO | ✅ added 31 mars |
+| 0x96 | Speaker/Output | 0x3C: headroom, 0x3E/0x42-0x4C/0x62-0x6C: mutes, 0x74/0x75: output enable, 0x3A: ZERO | ✅ |
+
+### 7.3 SBX→Direct Mode Switch Sequence
 
 ```
-Header:  NID 0x16 verb 0x020 (SCP_LO) = (module_id << 8) | flags
-         NID 0x16 verb 0x061 (SCP_HI) = (req_id << 8) | flags
-Data:    NID 0x16 verb 0x000 (SCP_LO) = data_low_16
-         NID 0x16 verb 0x001 (SCP_HI) = data_high_16
-Execute: NID 0x16 verb 0xF01 (SCP_STATUS)
-```
-
-### 7.3 Key DSP Modules
-
-| Module | Name | Key Parameters |
-|--------|------|----------------|
-| 0x80 | Output Control | 0x04: signal enable (FLOAT_ONE=on), 0x08: channel config (FLOAT_EIGHT=2.0ch), 0x0D/0x0E: routing |
-| 0x8F | Input Control | 0x00: mute (FLOAT_ZERO=unmute), 0x01: config, 0x02: mode |
-| 0x96 | Speaker Tuning | 0x3C: headroom, 0x3E: mute, 0x62-0x6C: per-channel mute, 0x74/0x75: output enable |
-| 0x31 | WUH Source | 0x00: source select (FLOAT_TWO=default) |
-| 0x37 | Loopback | 0x08/0x10: internal loopback (FLOAT_ONE=off) |
-| 0x32 | Volume | Per-channel volume via NID 0x02 SET_AMP |
-
-### 7.4 Windows Direct Mode SCP Commands (from corb_dump_direct.txt)
-
-```c
-dspio_set_uint_param(codec, 0x96, 0x3E, FLOAT_ZERO);   // speaker mute OFF
-dspio_set_uint_param(codec, 0x96, 0x2A, FLOAT_ZERO);
-dspio_set_uint_param(codec, 0x96, 0x74, FLOAT_ZERO);   // output enable
-dspio_set_uint_param(codec, 0x96, 0x75, FLOAT_ZERO);   // output enable
-dspio_set_uint_param(codec, 0x96, 0x62, FLOAT_ZERO);   // per-ch mute off
-dspio_set_uint_param(codec, 0x96, 0x64, FLOAT_ZERO);
-dspio_set_uint_param(codec, 0x96, 0x66, FLOAT_ZERO);
-dspio_set_uint_param(codec, 0x96, 0x68, FLOAT_ZERO);
-dspio_set_uint_param(codec, 0x96, 0x6A, FLOAT_ZERO);
-dspio_set_uint_param(codec, 0x96, 0x6C, FLOAT_ZERO);
-dspio_set_uint_param(codec, 0x80, 0x08, FLOAT_EIGHT);  // 2.0ch config
-dspio_set_uint_param(codec, 0x96, 0x32, 0x3ECCCCCD);   // ~0.4f crossover
-dspio_set_uint_param(codec, 0x96, 0x2E, 0x42A00000);   // 80.0f threshold
-dspio_set_uint_param(codec, 0x96, 0x30, FLOAT_ZERO);
-dspio_set_uint_param(codec, 0x8F, 0x02, FLOAT_ZERO);   // input mode
+Phase 1: Unmute all output channels (module 0x96: 0x74, 0x42-0x4C, 0x62-0x6C = ZERO)
+Phase 2: Config (0x80/0x08=EIGHT, 0x96/0x32=0.4, 0x96/0x2E=80.0)
+Phase 3: Volume (0x32/0x03+0x04 = user level, 0x32/0x02 = ZERO)
+Phase 4: Output unmute (0x96/0x74+0x75=ZERO) + SCP_TRIGGER
+Phase 5: NID 0x02-0x04 unmute + gain=0x5A
 ```
 
 ---
 
-## 8. Open Questions
+## 8. Open Questions (updated 31 mars)
 
-1. **Why does the DSP set ACTIVE=0 under Linux but not under Windows?** Same firmware, different init sequence.
-2. **What triggers the DSP firmware to start processing audio?** The 0x400 stream interrupt zone, SCP commands, or something else?
-3. **Why are all 3 DMA channels outputs?** Where is the HDA→DSP input path? It may bypass DMA entirely (direct HDA link).
-4. **What role does the stream 0x05 play?** It gets an exram allocation but no DMA channel and no HCI descriptor.
+1. **Why does the DSP firmware not set ACTIVE and not produce output under Linux?** Same firmware binary. All ChipIO NID 0x15 verbs confirmed to match Windows (Phase A complete). All SCP modules corrected. Root cause unknown.
+
+2. **What are xram[0x1316] and xram[0x1318]?** The idle-loop function 0x7c57 reads both every iteration. Both are 0x00 in the Linux save-state. Setting them to 0x01 manually doesn't change function behavior. Under Windows during playback, unknown.
+
+3. **What is different in the Windows 8051 XRAM state during active playback?** A dump via `ca0132-8051-dump-state` during Windows VM audio playback would show whether there are XRAM values that Linux never sets.
+
+4. **0xC0C (I2S RUN bit) never activates under Linux.** Symptom — the DSP sets this bit only when its pipeline is working. Cannot be forced from CPU.
 
 ---
 
 ## References
 
-- Connor McAdams: `quartet-dsp.md`, `ca0132-tools`, `chipio-simulator`
+- Connor McAdams: `ca0132-tools`, `chipio-simulator` (save-states/ae9-live)
 - Fernando: `Creative_Sound_Blaster_-_Reverse_Engineering_Fernando.md`
-- VFIO trace: `ae9_vfio_trace_windows_playback.log` (306K lines)
-- CORB dumps: `corb_dump_direct.txt`, `corb_during_play.txt`, `corb_before_play.txt`
-- Driver source: `ca0132.c` (out-of-tree module)
+- CORB dumps: corb_t3 through corb_t_final, corb_windows_boot
+- Driver source: `ca0132.c` (out-of-tree module, ~/ae9_build/build/)
 - Project: https://github.com/s3boun3t/ae9_build
