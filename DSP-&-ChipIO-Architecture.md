@@ -32,38 +32,42 @@ stream management, and dual-codec architecture as it applies to the Sound Blaste
 │  └──┬────┬────┘                                                          │
 │     │    │                                                               │
 │     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
-│     │    ├───────►│ ES9038Q2M (2ch) — Front + HP rear (group 0x49)   │  │
-│     │    │        │ → Swappable OpAmps → rear 3.5mm/6.3mm jacks      │  │
+│     │    ├───────►│ ES9038Q2M (2ch) — Front + HP (group 0x48)        │  │
+│     │    │        │ → Swappable OpAmps → rear jacks + HDMI analog out │  │
 │     │    │        └───────────────────────────────────────────────────┘  │
 │     │    │                                                               │
 │     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
-│     │    └───────►│ ESS 9006 — Surround channels (C/LFE/Rear)       │  │
+│     │    └───────►│ ESS SABRE9006A (8ch) — Surround (group 0x49)     │  │
 │     │             │ → OpAmps → rear RCA outputs                       │  │
 │     │             └───────────────────────────────────────────────────┘  │
 │     │                                                                    │
 │     │  [ADC] ◄── Aux In                                                 │
 │     │                                                                    │
-│     │  I2C + I2S + 5V + HPD  (HDMI cable mini → Type-A)                │
+│     │  Analog audio + I2C + 5V + HPD  (HDMI cable mini → Type-A)       │
 └─────┼────────────────────────────────────────────────────────────────────┘
       │
 ┌─────▼────────────────────────────────────────────────────────────────────┐
-│                         ACM Breakout Box                                  │
+│                    ACM Breakout Box (ANALOG ONLY)                         │
 │                                                                          │
 │  [XLR+48V]   [Mic 3.5mm]      [HP 3.5mm]   [HP 6.3mm]   [Volume Knob] │
 │      │             │                 │            │                      │
 │      │        D1 NID 0x12     ┌──────▼────────────▼──────┐              │
-│  (hypothesis:  (mic in ✅)    │ ES9038Q2M (2ch) → XAMP   │              │
-│   D2 NID 0x12,                │ (group 0x48)              │              │
+│  (hypothesis:  (mic in ✅)    │ XAMP Discrete Bi-Amp     │              │
+│   D2 NID 0x12,                │ (analog in from HDMI)     │              │
 │   unconfirmed)                └───────────────────────────┘              │
+│                                                                          │
+│  No DAC — signal arrives already converted from ES9038Q2M on PCIe card  │
 │                                                                          │
 │  [OLED Display]   [RGB LEDs]   [SBX Button + LED]                       │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-**PCB photo analysis (1er avril 2026):** The PCIe card DAC labeled "ESS 9038 DAC"
-on the PCB is positioned next to the "Swappable OpAmps for Line (Front) & Headphone Out",
-confirming it is a 2-channel ES9038Q2M (not ES9038PRO 8ch as previously assumed).
-Surround channels use a separate ESS 9006 DAC. An ADC chip handles Aux In.
+**PCB photo analysis (1er avril 2026):**
+- PCIe card: "ESS 9038 DAC" (2ch ES9038Q2M, group 0x48) near swappable OpAmps
+- PCIe card: "ESS 9006 DAC for Surround" (SABRE9006A, group 0x49)
+- ACM breakout box: **NO DAC visible** — only XAMP amp, mic preamp, PSU, Nichicon caps
+- HDMI cable carries **analog audio** (not I2S digital) from ES9038Q2M to ACM XAMP
+- Group 0x49 = SABRE9006A confirmed by datasheet register map comparison
 
 
 ---
@@ -130,8 +134,8 @@ exposes no analog PCM for D2 because of this — confirmed by autoconfig log:
 |---------------|-------|-----|-----------|
 | XLR combo mic (+48V) | **D2** | 0x12 (Mic In XLR) | Input (hypothèse, no XLR hardware to verify) |
 | 3.5mm TRS mic | **D1** | 0x12 (Mic In) | Input ✅ confirmed by CORB captures |
-| 3.5mm headphone | **D1** | DSP→I2S→ACM path | Output (ch2 frozen issue) |
-| 6.3mm headphone | **D1** | DSP→I2S→ACM path | Output (same path) |
+| 3.5mm headphone | **D1** | DSP→I2S→ES9038Q2M→analog→HDMI→XAMP | Output (ch2 frozen) |
+| 6.3mm headphone | **D1** | DSP→I2S→ES9038Q2M→analog→HDMI→XAMP | Output (same path) |
 
 ---
 
@@ -218,7 +222,7 @@ Bits [7:0]   = Destination port ID
 | ... | ... | (12 channels total) |
 | 0x19005C | 0x0001EDCB | ED→CB |
 
-**Stream 0x18 (DSP→I2S ACM) — 6 entries at 0x1900A0:**
+**Stream 0x18 (DSP→I2S→ES9038Q2M Front/HP) — 6 entries at 0x1900A0:**
 
 | Offset | Value | Source→Dest |
 |--------|-------|-------------|
@@ -259,7 +263,7 @@ Bits [7:0]   = Destination port ID
 |-----------|----------|-----|-----|----------|-------|
 | 0x0c | DSP→DAC (rear) | — | — | 12 | Output to ES9038Q2M PCIe + ESS 9006 |
 | 0x05 | HDA→DSP | 0x43 | 0xd0 | 2 | Audio from HDA link to DSP |
-| 0x18 | DSP→I2S (ACM) | 0x09 | 0xd1 | 6 | Output to ES9038Q2M via HDMI |
+| 0x18 | DSP→I2S (HP) | 0x09 | 0xd1 | 6 | Output to ES9038Q2M (PCIe) → analog → HDMI → ACM |
 | 0x11 | HDA→DSP (alt) | 0x40 | 0x10 | 2 | Secondary HDA input (exram=0x34) |
 
 ### 5.2 Stream Descriptor Area (HCI 0x189000)
