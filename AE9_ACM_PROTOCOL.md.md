@@ -41,29 +41,31 @@ called the ACM (Audio Control Module). They communicate via a proprietary HDMI c
 │  └──┬────┬────┘                                                          │
 │     │    │                                                               │
 │     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
-│     │    ├───────►│ ES9038Q2M (2ch) — Front + HP rear (group 0x49)   │  │
-│     │    │        │ → Swappable OpAmps → rear 3.5mm/6.3mm jacks      │  │
+│     │    ├───────►│ ES9038Q2M (2ch) — Front + HP (group 0x48)        │  │
+│     │    │        │ → Swappable OpAmps → rear jacks + HDMI analog out │  │
 │     │    │        └───────────────────────────────────────────────────┘  │
 │     │    │                                                               │
 │     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
-│     │    └───────►│ ESS 9006 — Surround channels (C/LFE/Rear)       │  │
+│     │    └───────►│ ESS SABRE9006(A) (8ch) — Surround (group 0x49)     │  │
 │     │             │ → OpAmps → rear RCA outputs                       │  │
 │     │             └───────────────────────────────────────────────────┘  │
 │     │                                                                    │
 │     │  [ADC] ◄── Aux In                                                 │
 │     │                                                                    │
-│     │  I2C + I2S + 5V + HPD  (HDMI cable mini → Type-A)                │
+│     │  Analog audio + I2C + 5V + HPD  (HDMI cable mini → Type-A)       │
 └─────┼────────────────────────────────────────────────────────────────────┘
       │
 ┌─────▼────────────────────────────────────────────────────────────────────┐
-│                         ACM Breakout Box                                  │
+│                    ACM Breakout Box (ANALOG ONLY)                         │
 │                                                                          │
 │  [XLR+48V]   [Mic 3.5mm]      [HP 3.5mm]   [HP 6.3mm]   [Volume Knob] │
 │      │             │                 │            │                      │
 │      │        D1 NID 0x12     ┌──────▼────────────▼──────┐              │
-│  (hypothesis:  (mic in ✅)    │ ES9038Q2M (2ch) → XAMP   │              │
-│   D2 NID 0x12,                │ (group 0x48)              │              │
+│  (hypothesis:  (mic in ✅)    │ XAMP Discrete Bi-Amp     │              │
+│   D2 NID 0x12,                │ (analog in from HDMI)     │              │
 │   unconfirmed)                └───────────────────────────┘              │
+│                                                                          │
+│  No DAC — signal arrives already converted from ES9038Q2M on PCIe card  │
 │                                                                          │
 │  [OLED Display]   [RGB LEDs]   [SBX Button + LED]                       │
 └──────────────────────────────────────────────────────────────────────────┘
@@ -99,23 +101,21 @@ captured in CORB. Under Linux, our driver returns `-ENODEV` for D2 so that
 - GPIO pins (0x320)
 - PLL/clock configuration
 
-**ESS ES9038Q2M** (PCIe card) — 2-channel DAC for Front + Headphone rear outputs.
-Group address 0x49 via CA0113 MMIO. Same register map as the ACM ES9038Q2M (group 0x48).
-Previously misidentified as ES9038PRO — corrected from PCB photo analysis (1er avril 2026).
+**ESS ES9038Q2M** (PCIe card) — 2-channel DAC for Front + Headphone outputs.
+Group address 0x48 via CA0113 MMIO. Located on the PCIe card next to the swappable
+OpAmps. Output goes to rear jacks AND via HDMI cable as analog signal to ACM XAMP.
 
-**ESS 9006** (PCIe card) — Surround channel DAC (Center/LFE/Rear). Separate chip
-with its own OpAmps. CA0113 group address unknown (may not use CA0113 protocol).
+**ESS SABRE9006A** (PCIe card) — 8-channel DAC for Surround channels (Center/LFE/Rear).
+Group address 0x49 via CA0113 MMIO. Confirmed by datasheet register map comparison
+(1er avril 2026). Previously misidentified as ES9038PRO.
 
 ### 1.3 ACM Breakout Box Components
 
-**ESS ES9038Q2M** — 2-channel DAC in the ACM. Converts I2S digital audio from DSP
-(via HDMI cable) to analog for the headphone outputs. Group address 0x48 via CA0113.
-Key registers: 0x01 (system/format), 0x04 (automute), 0x07 (I2S config),
-0x0a (master mode), 0x0f/0x10 (volume L/R), 0x1d (mute control).
-
-**Headphone amplifier (XAMP)** — relay-switched. Controlled by I2C packet `F0 85 01 02 F7`.
-GPIO4 alone does NOT control the relay. Impedance ranges: Low (16–31Ω), Medium (32–149Ω),
-High (150–600Ω).
+**XAMP Discrete Headphone Bi-Amp** — relay-switched amplifier. Receives **analog audio**
+from the ES9038Q2M DAC on the PCIe card via the HDMI cable. The ACM contains **no DAC** —
+the digital-to-analog conversion happens on the PCIe card. Controlled by I2C packet
+`F0 85 01 02 F7`. GPIO4 alone does NOT control the relay. Impedance ranges: Low (16–31Ω),
+Medium (32–149Ω), High (150–600Ω).
 
 **OLED display** — shows volume level in dB (e.g. "-15.0"), mode ("-HP-"/"-SP-"),
 or "AE-9" on boot. Controlled via I2C packet type 0x11.
@@ -143,32 +143,33 @@ Standard HDMI Type-A to mini-HDMI cable carrying a proprietary bus (NOT standard
 | Pin function | Signal | Direction |
 |-------------|--------|-----------|
 | +5V power | 5V DC | Card → ACM |
-| I2S clock | BCLK/LRCLK | Card → ACM |
-| I2S data | SDATA | Card → ACM |
+| Analog audio L | From ES9038Q2M | Card → ACM |
+| Analog audio R | From ES9038Q2M | Card → ACM |
 | I2C SDA | I2C data | Bidirectional |
 | I2C SCL | I2C clock | Card → ACM |
 | HPD | Hot Plug Detect | ACM → Card |
 
-### 1.5 Three DACs — Corrected from PCB Photo (1er avril 2026)
+**CORRECTION (1er avril):** Previously documented as carrying I2S digital audio.
+PCB analysis confirms no DAC in ACM — the ES9038Q2M on the PCIe card converts to
+analog, and the HDMI cable carries **analog audio** to the ACM XAMP amplifier.
 
-PCB photo analysis reveals the PCIe card has TWO separate DACs, not one 8-channel DAC:
+### 1.5 Two DACs on PCIe Card — ACM Has No DAC
 
-| Property | ES9038Q2M (PCIe card) | ESS 9006 (PCIe card) | ES9038Q2M (ACM box) |
-|----------|----------------------|---------------------|---------------------|
-| Channels | 2 | multi (surround) | 2 |
-| CA0113 group | 0x49 | unknown | 0x48 |
-| Output | Front + HP rear jack | Center/LFE/Rear RCA | ACM 3.5mm + 6.3mm HP |
-| Register map | ES9038Q2M datasheet | ES9006 datasheet | ES9038Q2M datasheet |
-| I2S interface | Direct on PCB | Direct on PCB | Via HDMI cable |
-| OpAmps | Swappable (NJM2114D) | Fixed | In ACM (XAMP) |
+| Property | ES9038Q2M (PCIe card) | SABRE9006A (PCIe card) |
+|----------|----------------------|----------------------|
+| Channels | 2 | 8 |
+| CA0113 group | 0x48 | 0x49 |
+| Output | Front + HP rear jack + HDMI analog to ACM | Center/LFE/Rear RCA |
+| Register map | ES9038Q2M datasheet | SABRE9006A datasheet (confirmed) |
+| OpAmps | Swappable (NJM2114D) | Fixed |
 
-**CORRECTION:** Previously documented as "ES9038PRO (8ch)" on the PCIe card.
-The PCB photo clearly shows "ESS 9038 DAC" (small 2ch package) next to the
-swappable OpAmps for Front/HP, and a separate "ESS 9006 DAC for Surround Channels".
-Both ES9038Q2M (group 0x48 and 0x49) share the **same register map**, which simplifies
-CA0113 command programming — the same register addresses work for both DACs.
+**ACM breakout box:** NO DAC. Receives **analog audio** from the ES9038Q2M on the
+PCIe card via the HDMI cable. Contains only: XAMP headphone amplifier, differential
+microphone preamp, dedicated PSU, OLED display controller, volume knob encoder.
 
-An additional **ADC chip** on the PCIe card handles the Aux In input.
+**CORRECTION (1er avril soir):** PCB photo of ACM interior shows no ESS DAC chip.
+ChatGPT analysis confirms: "no DSP, no DAC visible" with ~95% confidence.
+The HDMI cable carries analog audio + I2C control + 5V power.
 
 ---
 
@@ -193,7 +194,7 @@ All ACM/DAC/GPIO communication goes through BAR2.
 | 0x208 | CMD_RESPONSE | Handshake/response register |
 | 0x20c | CMD_STATE | State machine control |
 | 0x210 | CMD_SYNC | Sync pattern (0x7e/0x5a) |
-| 0x804 | CMD_GROUP | Group address (0x48=ES9038Q2M ACM, 0x49=ES9038Q2M PCIe) |
+| 0x804 | CMD_GROUP | Group address (0x48=ES9038Q2M PCIe, 0x49=SABRE9006A PCIe) |
 | 0x320 | GPIO_CTL | GPIO pin control |
 | 0x854 | STATUS_1 | Command execution status (1=done) |
 | 0x860 | STATUS_2 | Command completion flag (1=complete) |
@@ -283,7 +284,7 @@ Phase 4 — End handshake + re-sync
   Second re-sync: 0x210 = 0x7e → 0x5a → 0xaa
 
 Phase 5 — ALL 60+ DAC init commands sent HERE (before any HDA verb)
-  All CA0113 type1/type2 for ES9038Q2M (group 0x48 ACM, group 0x49 PCIe)
+  All CA0113 type1/type2 for ES9038Q2M (group 0x48) and SABRE9006A (group 0x49)
   0x860=1 confirmed for all commands ✅
 ```
 
