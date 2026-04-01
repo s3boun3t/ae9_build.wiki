@@ -19,47 +19,54 @@ called the ACM (Audio Control Module). They communicate via a proprietary HDMI c
 ![ae-9-acm-has-regular-hdmi-to-mini-hdmi-cable-v0-fj9m22e0f9j51](https://github.com/user-attachments/assets/44561a42-54e7-419b-aee5-f375ed40fdc0)
 
 ```
-┌──────────────────────────── PCIe Card ─────────────────────────────┐
-│                                                                     │
-│  ┌─────────────┐    HDA Link (BAR0)    ┌────────────────────────┐  │
-│  │ HDA         ├──────────────────────►│  CA0132 D1  (addr=1)   │  │
-│  │ Controller  │   verbs + DMA         │                        │  │
-│  │ (BAR0)      ├──────────────────┐    │  ┌──────────────────┐  │  │
-│  └─────────────┘  verbs only      │    │  │ 8051 µController │  │  │
-│                   (2 ICW at boot, │    │  └────────┬─────────┘  │  │
-│  ┌─────────────┐  EQ/DTS active)  │    │           │            │  │
-│  │ Creative    │                  │    │  ┌────────▼─────────┐  │  │
-│  │ Extensions  ├──► MMIO (BAR2)  │    │  │ Quartet DSP      │  │  │
-│  │ (BAR2)      │                  │    │  │ (4-core TIMD)    │  │  │
-│  └─────────────┘                  │    │  └────────┬─────────┘  │  │
-│                                   │    └───────────┼────────────┘  │
-│                         ┌─────────▼────────────┐  │ I2S           │
-│                         │  CA0132 D2  (addr=2)  │  │               │
-│                         │  NID 0x05 SPDIF Out ──┼──┼──► [Optical]  │
-│                         │  NID 0x12 XLR Mic In  │  │               │
-│                         │  (idle unless EQ/DTS) │  │               │
-│                         └───────────────────────┘  │               │
-│  ┌──────────┐  I2C/I2S  ┌────────────────────────◄─┘               │
-│  │ CA0113   ├──────────►│ ES9038PRO (8ch) — Rear outputs           │
-│  │ (BAR2)   │           └─────────────────────────────────────────┘ │
-│  └────┬─────┘                                                        │
-│       │  I2C + I2S + 5V + HPD  (HDMI cable mini → Type-A)          │
-└───────┼──────────────────────────────────────────────────────────────┘
-        │
-┌───────▼──────────────────────────────────────────────────────────────┐
-│                         ACM Breakout Box                             │
-│                                                                      │
-│  [XLR+48V]  [Mic 3.5mm]    [HP 3.5mm]  [HP 6.3mm]  [Volume Knob]  │
-│      │            │               │           │                      │
-│      │       D1 NID 0x12    ┌─────▼───────────▼──┐                  │
-│      │       (mic in ✅)    │ ES9038Q2M → XAMP    │                  │
-│      │                      │ (DAC + HP Amp)      │                  │
-│  (hypothesis:                └────────────────────┘                 │
-│   D2 NID 0x12,                                                       │
-│   unconfirmed)                                                       │
-│                                                                      │
-│  [Display]  [LEDs]  [SBX button]                                    │
-└──────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────── PCIe Card ──────────────────────────────────┐
+│                                                                          │
+│  ┌─────────────┐   HDA Link (BAR0)    ┌─────────────────────────────┐  │
+│  │ HDA         ├──────────────────────►│  CA0132 D1  (addr=1)        │  │
+│  │ Controller  │   verbs + DMA         │  ┌────────┐  ┌───────────┐ │  │
+│  │ (BAR0)      ├──────────────────┐    │  │ 8051   │  │ Quartet   │ │  │
+│  └─────────────┘  verbs only      │    │  │ µCtrl  ├──► DSP       │ │  │
+│                   (2 ICW at boot, │    │  └────────┘  └─────┬─────┘ │  │
+│  ┌─────────────┐  EQ/DTS active)  │    └────────────────────┼───────┘  │
+│  │ Creative    │                  │                          │ I2S      │
+│  │ Extensions  ├──► MMIO (BAR2)  │    ┌──────────────────┐  │          │
+│  │ (BAR2)      │                  │    │  CA0132 D2       │  │          │
+│  └──────┬──────┘                  │    │  (addr=2)        │  │          │
+│         │                         └───►│  SPDIF Out ──────┼──┼► [Opt]  │
+│         │                              │  (idle unless    │  │          │
+│  ┌──────▼──────┐                       │   EQ/DTS active) │  │          │
+│  │   CA0113    │  I2C cmd              └──────────────────┘  │          │
+│  │ (PCI-HDA   ├──────────────────────────────────────────────┘          │
+│  │  bridge)   │                                                          │
+│  └──┬────┬────┘                                                          │
+│     │    │                                                               │
+│     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
+│     │    ├───────►│ ES9038Q2M (2ch) — Front + HP rear (group 0x49)   │  │
+│     │    │        │ → Swappable OpAmps → rear 3.5mm/6.3mm jacks      │  │
+│     │    │        └───────────────────────────────────────────────────┘  │
+│     │    │                                                               │
+│     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
+│     │    └───────►│ ESS 9006 — Surround channels (C/LFE/Rear)       │  │
+│     │             │ → OpAmps → rear RCA outputs                       │  │
+│     │             └───────────────────────────────────────────────────┘  │
+│     │                                                                    │
+│     │  [ADC] ◄── Aux In                                                 │
+│     │                                                                    │
+│     │  I2C + I2S + 5V + HPD  (HDMI cable mini → Type-A)                │
+└─────┼────────────────────────────────────────────────────────────────────┘
+      │
+┌─────▼────────────────────────────────────────────────────────────────────┐
+│                         ACM Breakout Box                                  │
+│                                                                          │
+│  [XLR+48V]   [Mic 3.5mm]      [HP 3.5mm]   [HP 6.3mm]   [Volume Knob] │
+│      │             │                 │            │                      │
+│      │        D1 NID 0x12     ┌──────▼────────────▼──────┐              │
+│  (hypothesis:  (mic in ✅)    │ ES9038Q2M (2ch) → XAMP   │              │
+│   D2 NID 0x12,                │ (group 0x48)              │              │
+│   unconfirmed)                └───────────────────────────┘              │
+│                                                                          │
+│  [OLED Display]   [RGB LEDs]   [SBX Button + LED]                       │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 1.2 PCIe Card Components
@@ -92,8 +99,12 @@ captured in CORB. Under Linux, our driver returns `-ENODEV` for D2 so that
 - GPIO pins (0x320)
 - PLL/clock configuration
 
-**ESS ES9038PRO** — 8-channel DAC on the PCIe card. Used for rear RCA/6.3mm outputs.
-Group address 0x49 via CA0113 MMIO. Register map is DIFFERENT from ES9038Q2M.
+**ESS ES9038Q2M** (PCIe card) — 2-channel DAC for Front + Headphone rear outputs.
+Group address 0x49 via CA0113 MMIO. Same register map as the ACM ES9038Q2M (group 0x48).
+Previously misidentified as ES9038PRO — corrected from PCB photo analysis (1er avril 2026).
+
+**ESS 9006** (PCIe card) — Surround channel DAC (Center/LFE/Rear). Separate chip
+with its own OpAmps. CA0113 group address unknown (may not use CA0113 protocol).
 
 ### 1.3 ACM Breakout Box Components
 
@@ -138,17 +149,26 @@ Standard HDMI Type-A to mini-HDMI cable carrying a proprietary bus (NOT standard
 | I2C SCL | I2C clock | Card → ACM |
 | HPD | Hot Plug Detect | ACM → Card |
 
-### 1.5 Two DACs — Critical Difference
+### 1.5 Three DACs — Corrected from PCB Photo (1er avril 2026)
 
-| Property | ES9038PRO (PCIe card) | ES9038Q2M (ACM box) |
-|----------|----------------------|---------------------|
-| Channels | 8 | 2 |
-| CA0113 group | 0x49 | 0x48 |
-| Output | Rear RCA/6.3mm | ACM 3.5mm + 6.3mm HP jacks |
-| Register map | ES9038PRO datasheet | ES9038Q2M datasheet |
-| I2S interface | Direct on PCB | Via HDMI cable |
+PCB photo analysis reveals the PCIe card has TWO separate DACs, not one 8-channel DAC:
 
-**The register maps are DIFFERENT.** Always check which DAC you target (0x48 vs 0x49).
+| Property | ES9038Q2M (PCIe card) | ESS 9006 (PCIe card) | ES9038Q2M (ACM box) |
+|----------|----------------------|---------------------|---------------------|
+| Channels | 2 | multi (surround) | 2 |
+| CA0113 group | 0x49 | unknown | 0x48 |
+| Output | Front + HP rear jack | Center/LFE/Rear RCA | ACM 3.5mm + 6.3mm HP |
+| Register map | ES9038Q2M datasheet | ES9006 datasheet | ES9038Q2M datasheet |
+| I2S interface | Direct on PCB | Direct on PCB | Via HDMI cable |
+| OpAmps | Swappable (NJM2114D) | Fixed | In ACM (XAMP) |
+
+**CORRECTION:** Previously documented as "ES9038PRO (8ch)" on the PCIe card.
+The PCB photo clearly shows "ESS 9038 DAC" (small 2ch package) next to the
+swappable OpAmps for Front/HP, and a separate "ESS 9006 DAC for Surround Channels".
+Both ES9038Q2M (group 0x48 and 0x49) share the **same register map**, which simplifies
+CA0113 command programming — the same register addresses work for both DACs.
+
+An additional **ADC chip** on the PCIe card handles the Aux In input.
 
 ---
 
@@ -173,7 +193,7 @@ All ACM/DAC/GPIO communication goes through BAR2.
 | 0x208 | CMD_RESPONSE | Handshake/response register |
 | 0x20c | CMD_STATE | State machine control |
 | 0x210 | CMD_SYNC | Sync pattern (0x7e/0x5a) |
-| 0x804 | CMD_GROUP | Group address (0x48=ES9038Q2M, 0x49=ES9038PRO) |
+| 0x804 | CMD_GROUP | Group address (0x48=ES9038Q2M ACM, 0x49=ES9038Q2M PCIe) |
 | 0x320 | GPIO_CTL | GPIO pin control |
 | 0x854 | STATUS_1 | Command execution status (1=done) |
 | 0x860 | STATUS_2 | Command completion flag (1=complete) |
@@ -263,7 +283,7 @@ Phase 4 — End handshake + re-sync
   Second re-sync: 0x210 = 0x7e → 0x5a → 0xaa
 
 Phase 5 — ALL 60+ DAC init commands sent HERE (before any HDA verb)
-  All CA0113 type1/type2 for ES9038Q2M (group 0x48) and ES9038PRO (group 0x49)
+  All CA0113 type1/type2 for ES9038Q2M (group 0x48 ACM, group 0x49 PCIe)
   0x860=1 confirmed for all commands ✅
 ```
 
