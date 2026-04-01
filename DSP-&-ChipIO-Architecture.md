@@ -3,7 +3,7 @@
 Complete technical reference for the CA0132 DSP, 8051 microcontroller, ChipIO audio router,
 stream management, and dual-codec architecture as it applies to the Sound Blaster AE-9 Linux driver.
 
-**Last updated:** 1er avril 2026
+**Last updated:** 1er avril 2026 (session soir Opus)
 
 ---
 
@@ -404,7 +404,23 @@ During microphone capture, Windows sends module 0x37 req 0x04/0x06 with
 This module is sent continuously (~37 calls per CORB buffer period) during active
 microphone capture. It is NOT related to headphone output.
 
-### 8.3 SBX→Direct Mode Switch Sequence
+### 8.3 SCP GET — Broken on ALL CA0132 Cards (confirmed 1er avril 2026)
+
+**SCP SET** commands are fire-and-forget: `dspio_set_uint_param()` sends the SCP data
+via NID 0x16 verbs and checks only for QUEUE_FULL. No response is expected or waited for.
+These are likely processed by the DSP.
+
+**SCP GET** commands wait for an unsolicited response from the DSP via a polling loop:
+`spec->wait_scp = 1` → `msleep(20)` loop for 1000ms → timeout = `-EIO`.
+The callback `ca0132_process_dsp_response` is never triggered because the DSP's unsolicited
+response IRQ is never delivered. This was confirmed on AE-9 (QUIRK_AE9) AND on the same
+hardware forced to QUIRK_AE5. It is a kernel-wide CA0132 issue, not AE-9 specific.
+
+**Impact:** SCP GET cannot be used as a diagnostic for checking DSP parameter values.
+All SCP SET commands in the driver are presumably processed. The silence issue is NOT
+caused by SCP commands being ignored.
+
+### 8.4 SBX→Direct Mode Switch Sequence
 
 ```
 Phase 1: Unmute all output channels
@@ -428,20 +444,33 @@ Phase 5: NID amp unmutes
 
 ---
 
-## 9. Open Questions (1er avril 2026)
+## 9. Open Questions (updated 1er avril soir)
 
 1. **Why does the DSP firmware not produce output under Linux?** All ChipIO NID 0x15 verbs
    confirmed to match Windows (Phase A complete). All SCP modules corrected and added.
+   `pe_switch_set()` now called normally for AE-9 (was B2+B4 block before).
+   SCP SET commands are fire-and-forget and likely processed (SCP GET broken on ALL cards).
    Root cause still unknown. ch1/ch2 DMA frozen.
 
 2. **CH_STAT=0x74003 and AUDCHSEL=0xfff/0xf/0xf0** — values under Windows unknown.
-   Comparison requires a CORB capture with chipio_read on these registers from Windows.
 
-3. **D2 XLR mic routing** — D2 NID 0x12 is configured as XLR by pin config, but no
-   CORB capture with XLR hardware has been done. Hypothesis only.
+3. **Rear PCIe jack also silent.** Tested before session — no audio from the card's rear
+   3.5mm jack either. This means D1's pipeline is broken for ALL outputs, not just ACM.
 
-4. **D2 DSP NID 0x16** responds 0x1 — a DSP widget is present on D2, but whether
-   Windows ever downloads firmware to it is unknown (no XLR/SPDIF hardware to trigger it).
+4. **SBX LED stays ON** regardless of PLAY_ENHANCEMENT value. The firmware sets this
+   internally and our commands don't change it. This may indicate the DSP firmware is in an
+   incorrect state despite all SCP commands matching Windows.
+
+5. **D2 DSP NID 0x16** responds 0x1 — a DSP widget is present on D2, but no firmware
+   is ever loaded to it under Windows (confirmed by VFIO + CORB analysis).
+
+6. **Eliminated hypotheses (do not revisit):**
+   - mmio_init_ae9 vs ae5 → not the cause (SCP GET fails with both)
+   - CODEC_RESET in ae5_register_set → no effect
+   - SFR 0x93, SFR 0x90 → no effect
+   - Firmware ctefx.bin vs ctefx-desktop.bin → both fail identically
+   - D2 for headphone audio → proved false (0 CORB verbs)
+   - SCP GET as diagnostic → broken on all CA0132 cards
 
 ---
 
