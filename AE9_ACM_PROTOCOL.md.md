@@ -1,8 +1,9 @@
 # AE-9 ACM Protocol — Linux Driver Wiki
 
-**Last updated:** 1er avril 2026
+**Last updated:** 1er avril 2026 (session soir Opus)
 **Status:** BLOCKED — DSP receives audio (ch0 advances), ch1/ch2 DMA frozen.
-All known SCP/ChipIO hypotheses exhausted. Awaiting response from Connor McAdams.
+All known SCP/ChipIO hypotheses exhausted. SCP GET confirmed broken on ALL CA0132 cards
+(not AE-9 specific). Rear PCIe jack also silent. Awaiting Connor McAdams response.
 
 ---
 
@@ -437,17 +438,20 @@ pcm_prepare (each playback):
 
 ### Not working ❌
 - **Silence** — no audio from ACM headphone jack
+- **Silence** — no audio from rear PCIe 3.5mm jack either (tested)
 - **DSP DMA ch1 (DSP→DAC) frozen** at 0x00010001
 - **DSP DMA ch2 (DSP→I2S) frozen** at 0x00010001
 - **0xC0C = 0x03** — DSP firmware refuses to set RUN bit
 - DSP DMA ACTIVE = 0x00 at boot (firmware never sets it)
-- SBX LED stays ON
+- SBX LED stays ON regardless of PLAY_ENHANCEMENT value
+- **SCP GET returns -EIO on ALL CA0132 cards** (unsolicited response IRQ never fires)
 
 ### Root cause (confirmed)
 The DSP firmware (`ctefx-desktop.bin`) receives audio data (ch0 advances) and
 executes code (DBGCTL changes), but does not connect its internal processing
 pipeline to the output DMA channels. All known SCP and ChipIO hypotheses have
-been tested without effect.
+been tested without effect. SCP SET commands are fire-and-forget and likely
+processed; SCP GET is broken on ALL CA0132 cards (not AE-9 specific).
 
 ### Eliminated hypotheses
 
@@ -463,6 +467,13 @@ been tested without effect.
 | ChipIO NID 0x15 verbs missing | 31 mars | Phase A complete — all match Windows ✅ |
 | xram[0x1316/0x1318] stream flags | 1er avril | Setting to 0x01 has no effect |
 | D2 role for headphone | 1er avril | Confirmed: D2 = SPDIF only, 0 verbs for casque |
+| mmio_init_ae9 breaks SCP | 1er avril | Tested with mmio_init_ae5 — SCP still -EIO |
+| CODEC_RESET in ae5_register_set | 1er avril | Removed — SCP still -EIO |
+| SFR 0x93=0x10 for AE-9 | 1er avril | Added — no effect |
+| SFR 0x90 toggle for AE-9 | 1er avril | Added — no effect |
+| Firmware ctefx.bin vs ctefx-desktop.bin | 1er avril | Swapped — SCP still -EIO |
+| SCP commands not processed by DSP | 1er avril | SCP GET broken on ALL cards (QUIRK_AE5 too) |
+| pe_switch_set / select_out not called | 1er avril | Now called — still silent |
 
 ### Active investigation (1er avril 2026)
 
