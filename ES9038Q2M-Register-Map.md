@@ -13,7 +13,7 @@ audio from the ES9038Q2M via the HDMI cable.
 | DAC | CA0113 Group | Channels | Location | Register Map |
 |-----|-------------|----------|----------|--------------|
 | ES9038Q2M | **0x48** | 2 | **PCIe card** (near swappable OpAmps for Front/HP) | ES9038Q2M datasheet |
-| SABRE9006A | **0x49** | 8 | PCIe card (labeled "ESS 9006 DAC for Surround") | SABRE9006A datasheet |
+| SABRE9006(A) | **0x49** | 8 | PCIe card (labeled "ESS 9006 DAC for Surround") | SABRE9006A datasheet |
 
 **PCB photo (1er avril):** Both DACs are on the PCIe card. The ACM breakout box
 contains **no DAC** — only the XAMP analog headphone amplifier. The HDMI cable
