@@ -8,7 +8,7 @@ audio from the ES9038Q2M via the HDMI cable.
 
 ---
 
-## Critical Warning: Three Different DACs
+## Critical Warning: 2 Different DACs
 
 | DAC | CA0113 Group | Channels | Location | Register Map |
 |-----|-------------|----------|----------|--------------|
