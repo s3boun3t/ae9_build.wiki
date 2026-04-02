@@ -37,7 +37,7 @@ stream management, and dual-codec architecture as it applies to the Sound Blaste
 │     │    │        └───────────────────────────────────────────────────┘  │
 │     │    │                                                               │
 │     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
-│     │    └───────►│ ESS SABRE9006A (8ch) — Surround (group 0x49)     │  │
+│     │    └───────►│ ESS SABRE9006(A) (8ch) — Surround (group 0x49)     │  │
 │     │             │ → OpAmps → rear RCA outputs                       │  │
 │     │             └───────────────────────────────────────────────────┘  │
 │     │                                                                    │
