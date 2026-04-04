@@ -1,9 +1,12 @@
 # AE-9 ACM Protocol — Linux Driver Wiki
 
-**Last updated:** 1er avril 2026 (session soir Opus)
+**Last updated:** 4 avril 2026 (session nuit Opus)
 **Status:** BLOCKED — DSP receives audio (ch0 advances), ch1/ch2 DMA frozen.
-All known SCP/ChipIO hypotheses exhausted. SCP GET confirmed broken on ALL CA0132 cards
-(not AE-9 specific). Rear PCIe jack also silent. Awaiting Connor McAdams response.
+All known commands verified identical to Windows (CORB verbs, BAR2 MMIO, firmware).
+Firmware confirmed identical to Windows (extracted from CtxHda.sys).
+BAR2 writes confirmed identical (VFIO boot trace 2.6M lines).
+SBX LED stays ON regardless of PLAY_ENHANCEMENT. 0xC14=0x61 vs Windows 0x40.
+Awaiting: RCA speaker test, Takashi Iwai response (email sent 4 avril).
 
 ---
 
@@ -11,17 +14,12 @@ All known SCP/ChipIO hypotheses exhausted. SCP GET confirmed broken on ALL CA013
 
 ### 1.1 System Overview
 
-The Creative Sound Blaster AE-9 (PCI 1102:
-
+The Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 1102:0071, codename "Malcolm")
 is a two-part audio system: a half-height PCIe card and an external breakout box
 called the ACM (Audio Control Module). They communicate via a proprietary HDMI cable.
 
-![cartepci](https://github.com/user-attachments/assets/f8d5531e-df28-4b41-982b-4bf7eacc418c) 
-![be2592ddac329bb8bf7ed7313f5af7971e8c0c68_xlarge](https://github.com/user-attachments/assets/ac6045d0-c6c9-4934-80d6-58c79ee4d8dd)
-0010, SSID 1102:0071, codename "Malcolm")
+![cartepci](https://github.com/user-attachments/assets/f8d5531e-df28-4b41-982b-4bf7eacc418c) ![acm](https://github.com/user-attachments/assets/c4d41ca6-264d-41b8-9df7-57cf59f27e22)
 ![ae-9-acm-has-regular-hdmi-to-mini-hdmi-cable-v0-fj9m22e0f9j51](https://github.com/user-attachments/assets/44561a42-54e7-419b-aee5-f375ed40fdc0)
-
-## 1. Hardware Block Diagram
 
 ```
 ┌──────────────────────────── PCIe Card ──────────────────────────────────┐
@@ -86,52 +84,6 @@ called the ACM (Audio Control Module). They communicate via a proprietary HDMI c
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-## 2. Audio Signal Flow
-
-```
-  HDA DMA (tag=5) ──► CA0132 D1 ──► Quartet DSP ──I2S──► ES9038Q2M ──analog──► OpAmps
-       ch0 advances ✅    │              │                    │                    │
-                          │         ch1/ch2 FROZEN ❌        │                    │
-                          │         (0x00010001)              │                    ├──► rear 3.5mm
-                          │                                   │                    │
-                          │                              Quartet DSP ──I2S──► SABRE9006AS ──► RCA
-                          │                                                        │
-                          │                                                   ES9038Q2M analog
-                          │                                                        │
-                          │                                                   HDMI cable
-                          │                                                        │
-                          │                                                   ACM XAMP ──► HP out
-                          │
-                     CA0113 (BAR2 MMIO)
-                       │
-                       ├── DAC register control (group 0x48/0x49)
-                       ├── I2C to ACM (0xC00-0xC7F)
-                       ├── GPIO (0x320): bit4=HP amp, bit5=DAC power
-                       └── NOT audio routing — control plane only
-```
-
-## 3. Software Control Flow
-
-```
-  Linux driver (ca0132.c)
-       │
-       ├── HDA verbs ──► 8051 µCtrl ──► Quartet DSP (SCP messages)
-       │                      │
-       │                      └──► ChipIO params (stream config, dac2port, ASI)
-       │
-       └── BAR2 MMIO ──► CA0113
-                           │
-                           ├── 0x200-0x210: DAC register commands (group 0x48/0x49)
-                           │   (volume, filter, mute, master trim, gain)
-                           │   ⚠ Requires handshake, bit 16 of 0x20c kills commands
-                           │
-                           ├── 0xC00-0xC0C: I2C controller → ACM
-                           │   (keepalive, status, heartbeat "Acm1")
-                           │   ⚠ 0xC14=0x61 under Linux vs 0x40 under Windows
-                           │
-                           └── 0x320: GPIO writew
-                               (0x0105=DAC power, 0x0104=HP amp)
-```
 ### 1.2 PCIe Card Components
 
 **CA0132 D1** (HDA address 1, SSID 1102:0071) — main SoC. Contains:
@@ -499,7 +451,7 @@ pcm_prepare (each playback):
           PARAM_1D=0xd0, CPSR=0x09
           restore: STREAM_ID=0x14, 1D=0, CPSR=0x0B
         DSP DMA ACTIVE forced = 0x07
-        I2S 0xC0C write 0x83 (ignored by hardware)
+        I2S 0xC0C write 0x83 (works at init, readback=0x83, lost by pcm_prepare)
 ```
 
 ---
@@ -509,61 +461,93 @@ pcm_prepare (each playback):
 ### Confirmed working ✅
 - DSP downloaded and running (CHNLSTART=7, ACTIVE=7 forced)
 - CA0113 handshake: sync=0xaa, token=0xffffff80 (NORMAL — same on Windows)
-- All 60+ CA0113 commands: 0x860=1 ✅
+- All 60+ CA0113 commands: 0x860=1 at first call ✅
 - ACM alive: display -15.0 dB, relay clicks ✅
 - HDA DMA: SD4 tag=5, LPIB advances, ch0 counter advances ✅
 - All 4 DSP streams active (0x05, 0x0c, 0x11, 0x18)
 - Router writes corrected ✅
-- SCP module values corrected ✅
+- SCP module values corrected (0x32 reqs 0x03/0x04/0x02 for ctefx-desktop.bin) ✅
 - ASI=0x0f during playback ✅
-- Keepalive running ✅
+- Keepalive running (status + Acm1 + 1mcA at 52 pkt/s) ✅
+- 8051 XRAM: dac2port=0xa1, ASI=0x0f — confirmed correct ✅
+- Firmware identical to Windows (extracted from CtxHda.sys, same code) ✅
+- BAR2 MMIO writes all identical to Windows (VFIO boot 2.6M lines) ✅
+- 0xC14=0x40 at ACM bus init (identical to Windows) ✅
+- 0xC0C write 0x83 works at ACM bus init (readback=0x83) ✅
 
 ### Not working ❌
 - **Silence** — no audio from ACM headphone jack
 - **Silence** — no audio from rear PCIe 3.5mm jack either (tested)
 - **DSP DMA ch1 (DSP→DAC) frozen** at 0x00010001
 - **DSP DMA ch2 (DSP→I2S) frozen** at 0x00010001
-- **0xC0C = 0x03** — DSP firmware refuses to set RUN bit
+- **0xC14 = 0x61** during playback (Windows = 0x40) — bit 5 (0x20) never set under Windows
+- **0xC0C = 0x03** at pcm_prepare — write 0x83 ignored (works at init, lost later)
 - DSP DMA ACTIVE = 0x00 at boot (firmware never sets it)
-- SBX LED stays ON regardless of PLAY_ENHANCEMENT value
-- **SCP GET returns -EIO on ALL CA0132 cards** (unsolicited response IRQ never fires)
+- **SBX LED stays ON** regardless of PLAY_ENHANCEMENT value (0 or 1)
+- **SCP GET returns -EIO** on ALL CA0132 cards (unsolicited response IRQ never fires)
 
-### Root cause (confirmed)
-The DSP firmware (`ctefx-desktop.bin`) receives audio data (ch0 advances) and
-executes code (DBGCTL changes), but does not connect its internal processing
-pipeline to the output DMA channels. All known SCP and ChipIO hypotheses have
-been tested without effect. SCP SET commands are fire-and-forget and likely
-processed; SCP GET is broken on ALL CA0132 cards (not AE-9 specific).
+### Root cause (confirmed 4 avril)
+The DSP firmware (`ctefx-desktop.bin`, verified identical to Windows) receives audio
+data (ch0 advances) and executes code (DBGCTL changes), but does not connect its
+internal processing pipeline to the output DMA channels.
 
-### Eliminated hypotheses
+**All externally observable commands match Windows:** CORB verbs, BAR2 MMIO writes,
+firmware binary, CA0113 DAC commands, I2C ACM packets, GPIO keepalive. The problem
+is in the DSP Quartet's internal state (XRAM/YRAM) which we cannot observe or modify.
+
+**Key clue:** SBX LED stays ON regardless of PLAY_ENHANCEMENT setting, indicating the
+DSP firmware ignores our SCP commands and is in a fundamentally incorrect internal state.
+
+### 0xC14 I2C Status Timeline (confirmed 4 avril)
+
+| Moment | C14 | Windows | Notes |
+|--------|-----|---------|-------|
+| ACM bus init (write 0x83) | **0x40** | 0x40 | ✅ Identical |
+| ACM Phase 1 (before I2C) | 0x00 | — | Clean state |
+| ACM Phase 2 (after handshake) | 0x43 | — | I2C activity |
+| ACM init complete | 0x43 | — | C7C=0x1f |
+| GPIO 4 set | 0x41 | — | Close to Windows |
+| Before select_out | 0x41 | 0x40 | Very close |
+| After select_out | 0x43 | — | |
+| pcm_prepare (~2s later) | **0x61** | 0x40 | ❌ Bit 5 appears |
+
+### Eliminated hypotheses (24 tests)
 
 | Hypothesis | Eliminated | How |
 |-----------|-----------|-----|
 | Read-modify-write on 0x20c | 21 mars | Absolute writes fix |
-| CA0113 token 0xffffff80 = partial | 31 mars | Windows identical — confirmed normal |
-| Stream tag=1 vs 5 | 29 mars | Tested live via hda-verb — no effect |
-| Router write values wrong | 29 mars | Fixed — ch1/ch2 still frozen |
+| CA0113 token 0xffffff80 = partial | 31 mars | Windows identical |
+| Stream tag=1 vs 5 | 29 mars | Tested live — no effect |
+| Router write values wrong | 29 mars | Fixed — still frozen |
 | SCP req IDs wrong (0x32/0x8F/0x80) | 30 mars | Fixed — still silent |
-| ASI=7 (Connor AE-7 value) | 30 mars | Fixed to 8→0x0f — still silent |
+| ASI=7 (Connor AE-7 value) | 30 mars | Fixed to 8→0x0f |
 | Modules 0x80/0x00, 0x95, 0x47 missing | 31 mars | Added — no effect |
-| ChipIO NID 0x15 verbs missing | 31 mars | Phase A complete — all match Windows ✅ |
-| xram[0x1316/0x1318] stream flags | 1er avril | Setting to 0x01 has no effect |
-| D2 role for headphone | 1er avril | Confirmed: D2 = SPDIF only, 0 verbs for casque |
-| mmio_init_ae9 breaks SCP | 1er avril | Tested with mmio_init_ae5 — SCP still -EIO |
-| CODEC_RESET in ae5_register_set | 1er avril | Removed — SCP still -EIO |
-| SFR 0x93=0x10 for AE-9 | 1er avril | Added — no effect |
-| SFR 0x90 toggle for AE-9 | 1er avril | Added — no effect |
-| Firmware ctefx.bin vs ctefx-desktop.bin | 1er avril | Swapped — SCP still -EIO |
-| SCP commands not processed by DSP | 1er avril | SCP GET broken on ALL cards (QUIRK_AE5 too) |
+| ChipIO NID 0x15 verbs missing | 31 mars | Phase A complete — all match ✅ |
+| xram[0x1316/0x1318] stream flags | 1er avril | No effect |
+| D2 role for headphone | 1er avril | D2 = SPDIF only |
+| mmio_init_ae9 breaks SCP | 1er avril | Tested with ae5 — still -EIO |
+| CODEC_RESET / SFR 0x93 / SFR 0x90 | 1er avril | No effect |
+| Firmware ctefx.bin vs ctefx-desktop.bin | 1er avril | Swapped — no effect |
 | pe_switch_set / select_out not called | 1er avril | Now called — still silent |
+| Keepalive Acm1 heartbeat 52 pkt/s | 3 avril | ch1/ch2 still frozen |
+| readl() on 0xC00 in keepalive | 3 avril | Removed — C14 0x61→0x63, no audio |
+| Polling 0xC14 + 0xC7C in keepalive | 3 avril | No effect |
+| SCP_TRIGGER (0x0200/0x0402/0x0200) | 4 avril | Added 3 places — no effect |
+| PLAY_ENHANCEMENT=1 (SBX mode) | 4 avril | ch1/ch2 frozen, LED unchanged |
+| Firmware in CtxHda.sys different | 4 avril | Same code (142 bytes footer diff) |
+| BAR2 writes different from Windows | 4 avril | All identical (VFIO 2.6M lines) |
+| Format 8ch NID 0x02 (0x47→0x41→0x31) | 4 avril | No effect |
+| CA0113 re-handshake in select_out | 4 avril | Not needed — first call has 0x860=1 |
+| devmem2 BAR2 | 4 avril | CRASHES SYSTEM — never use |
 
-### Active investigation (1er avril 2026)
+### Next steps
 
-| # | Hypothesis | Level |
-|---|-----------|-------|
-| 1 | AUDCHSEL/CH_STAT values incorrect | Possible — Windows values unknown |
-| 2 | DSP internal XRAM state differs Windows vs Linux | Probable — cannot read DSP XRAM |
-| 3 | Missing init commands not visible in existing CORB dumps | Possible |
+| # | Action | Priority |
+|---|--------|----------|
+| 1 | **Test RCA outputs with speakers** | HIGH — isolates DSP vs ACM |
+| 2 | Investigate 0xC14 bit 5 (0x20) | MEDIUM |
+| 3 | Await Takashi Iwai response (email sent 4 avril) | HIGH |
+| 4 | Await Connor McAdams response | MEDIUM |
 
 ---
 
@@ -574,13 +558,17 @@ processed; SCP GET is broken on ALL CA0132 cards (not AE-9 specific).
 | Driver source | `~/ae9_build/build/ca0132.c` |
 | CORB boot dumps (28-29 mars) | `~/ae9_build/docs/corb_t3.txt` → `corb_t_final.txt` |
 | corb_windows_boot | `~/ae9_build/docs/corb_windows_boot.txt` |
-| corb_mic_active | `~/ae9_build/docs/corb_mic_active.txt` — mic 3.5mm, module 0x37 |
-| corb_mic_sbx_active | `~/ae9_build/docs/corb_mic_sbx_active.txt` — mic + SBX CrystalVoice |
-| corb_eq_voix | `~/ae9_build/docs/corb_eq_voix.txt` — EQ active, D2 NID 0x05 44 verbs |
-| corb_dts_connect | `~/ae9_build/docs/corb_dts_connect.txt` — DTS, D2 NID 0x05 79 verbs |
-| corb_sbx_profil | `~/ae9_build/docs/corb_sbx_profil.txt` — SBX Concert, D2 = 0 verbs |
-| VFIO boot trace | `~/ae9_build/docs/ae9_vfio_boot_25mars.log` |
+| corb_mic_active | `~/ae9_build/docs/corb_mic_active.txt` |
+| corb_mic_sbx_active | `~/ae9_build/docs/corb_mic_sbx_active.txt` |
+| corb_eq_voix | `~/ae9_build/docs/corb_eq_voix.txt` |
+| corb_dts_connect | `~/ae9_build/docs/corb_dts_connect.txt` |
+| corb_sbx_profil | `~/ae9_build/docs/corb_sbx_profil.txt` |
+| VFIO boot trace | `~/ae9_build/docs/ae9_vfio_boot_25mars.log` (2.6M lines) |
+| VFIO playback trace | `~/ae9_build/docs/ae9_playback_vfio_3avril.log` (94459 lines) |
+| Windows driver files | `~/Documents/DEV/claude/fichier ref projet ae9/creativetreiber/` |
+| Firmware in CtxHda.sys | offset 0x3a4b0, 655856 bytes (identical to ctefx-desktop.bin) |
 | chipio-simulator save | `~/chipio-simulator/save-states/ae9-live` |
 | Fernando RE document | `Creative_Sound_Blaster_-_Reverse_Engineering_Fernando.md` |
 | Connor's tools | `~/ca0132-tools/`, `~/chipio-simulator/` |
 | GitHub | https://github.com/s3boun3t/ae9_build |
+| Wiki | https://github.com/s3boun3t/ae9_build/wiki |
