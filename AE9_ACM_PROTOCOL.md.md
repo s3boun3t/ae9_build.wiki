@@ -544,8 +544,7 @@ DSP firmware ignores our SCP commands and is in a fundamentally incorrect intern
 |---|--------|----------|
 | 1 | **Test RCA outputs with speakers** | HIGH — isolates DSP vs ACM |
 | 2 | Investigate 0xC14 bit 5 (0x20) | MEDIUM |
-| 3 | Await Takashi Iwai response (email sent 4 avril) | HIGH |
-| 4 | Await Connor McAdams response | MEDIUM |
+
 
 ---
 
