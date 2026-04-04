@@ -16,7 +16,8 @@ The Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 1102:0071, codename "Malcol
 is a two-part audio system: a half-height PCIe card and an external breakout box
 called the ACM (Audio Control Module). They communicate via a proprietary HDMI cable.
 
-![cartepci](https://github.com/user-attachments/assets/f8d5531e-df28-4b41-982b-4bf7eacc418c) ![acm](https://github.com/user-attachments/assets/c4d41ca6-264d-41b8-9df7-57cf59f27e22)
+![cartepci](https://github.com/user-attachments/assets/f8d5531e-df28-4b41-982b-4bf7eacc418c) 
+![be2592ddac329bb8bf7ed7313f5af7971e8c0c68_xlarge](https://github.com/user-attachments/assets/4e58b16f-4dea-452e-9f75-038131210951)
 ![ae-9-acm-has-regular-hdmi-to-mini-hdmi-cable-v0-fj9m22e0f9j51](https://github.com/user-attachments/assets/44561a42-54e7-419b-aee5-f375ed40fdc0)
 
 ```
