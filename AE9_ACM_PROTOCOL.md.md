@@ -6,8 +6,6 @@ All known commands verified identical to Windows (CORB verbs, BAR2 MMIO, firmwar
 Firmware confirmed identical to Windows (extracted from CtxHda.sys).
 BAR2 writes confirmed identical (VFIO boot trace 2.6M lines).
 SBX LED stays ON regardless of PLAY_ENHANCEMENT. 0xC14=0x61 vs Windows 0x40.
-Awaiting: RCA speaker test, Takashi Iwai response (email sent 4 avril).
-
 ---
 
 ## 1. Hardware Architecture
