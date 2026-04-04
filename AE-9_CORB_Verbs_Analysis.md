@@ -1,6 +1,6 @@
 # AE-9 CORB Verbs Analysis — Boot + Playback + SBX Switch + D2 + SCP
 
-**Last updated:** 1er avril 2026 (session soir Opus)
+**Last updated:** 4 avril 2026 (session nuit Opus)
 **Sources:**
 - 5 CORB boot dumps via QEMU monitor (22 mars 2026)
 - CORB playback dumps via QEMU monitor during YouTube Direct Mode (26 mars 2026)
@@ -12,6 +12,9 @@
 - **5 CORB captures: mic active, mic+SBX, EQ, DTS Connect, SBX Profil (1er avril 2026)**
 - **VFIO ICW trace analysis for D2 codec (1er avril 2026)**
 - **SCP GET diagnostic on all CA0132 quirks (1er avril 2026)**
+- **VFIO playback trace: 94459 lines, 30s YouTube Direct Mode (3 avril 2026)**
+- **VFIO boot trace analysis: 2.6M lines, full BAR2 comparison (4 avril 2026)**
+- **Firmware extraction from CtxHda.sys: verified identical to ctefx-desktop.bin (4 avril 2026)**
 
 ---
 
@@ -476,25 +479,30 @@ Captured during active mic input (Sound Blaster Command: "Écoute de cet apparei
 
 ### 11.1 Priority HIGH
 
-**1. XRAM dump Windows vs Linux**
-- Dump 8051 XRAM during active playback on Windows VM
-- Compare with Linux save-state `ae9-live`
-- Key addresses: 0x1316, 0x1318, and any XRAM controlling DSP DMA pipeline
+**1. Test audio on rear RCA outputs (speakers needed)**
+- RCA outputs bypass ACM entirely (SABRE9006AS → RCA direct)
+- If RCA produces sound → DSP pipeline works, problem is ACM routing
+- If RCA is silent → DSP pipeline is broken for ALL outputs
+- User is considering purchasing speakers for this test
 
-**2. Module 0x96 reqs 0x4e/0x50/0x6e/0x70**
-- Add to driver init (SBX-specific but might affect pipeline initialization)
+**2. Investigate 0xC14 bit 5 (0x20)**
+- Linux: 0x61 during playback, Windows: 0x40 (never bit 5)
+- Bit 5 appears between keepalive START and pcm_prepare (~2s window)
+- Could indicate I2C controller error state
+- Correlation with silence unclear — could be symptom, not cause
 
 ### 11.2 Priority MEDIUM
 
 **3. AUDCHSEL/CH_STAT values under Windows**
 - CH_STAT=0x74003 constant in Linux, Windows value unknown
 - AUDCHSEL=0xfff/0xf/0xf0 constant in Linux, Windows value unknown
-- Need targeted CORB capture or BAR2 dump during playback
+- Need QEMU monitor dump during active Windows playback
 
-**4. Stream tag 1 vs 5**
-- Windows consistently uses tag=1 on NID 0x02
-- Our driver assigns tag=5 (HDA framework default for SD4)
-- The 8051 firmware always shows tag=1 on NID 0x02 regardless
+**4. SBX LED always ON**
+- LED stays lit regardless of PLAY_ENHANCEMENT value (0 or 1)
+- GPIO3 I2C packet sent correctly (0x40 = SBX OFF)
+- DSP firmware controls LED internally — ignores our SCP commands
+- May indicate DSP firmware is in fundamentally wrong state
 
 ### 11.3 Eliminated (do not revisit)
 
@@ -504,6 +512,42 @@ Captured during active mic input (Sound Blaster Command: "Écoute de cet apparei
 - mmio_init_ae9 vs ae5 → not the cause
 - CODEC_RESET, SFR 0x93, SFR 0x90 → no effect
 - Firmware swap (ctefx.bin vs ctefx-desktop.bin) → no effect
+- Keepalive "Acm1" heartbeat (0x54) at 52 pkt/s → ch1/ch2 still frozen (3 avril)
+- SCP_TRIGGER (0x0200/0x0402/0x0200) in 3 places → ch1/ch2 still frozen (3 avril)
+- PLAY_ENHANCEMENT=1 (SBX mode boot) → ch1/ch2 still frozen, LED SBX unchanged (4 avril)
+- Firmware identity: CtxHda.sys contains same DSP code as ctefx-desktop.bin (142 bytes footer diff only) (4 avril)
+- BAR2 writes match Windows: full VFIO boot trace comparison (2.6M lines), all registers identical (4 avril)
+- Format 8ch→2ch at NID 0x02 (0x47→0x41→0x31 like Windows SD_FORMAT) → no effect (4 avril)
+- readl() on 0xC00 in keepalive removed → 0xC14 changed from 0x61 to 0x63 but still not 0x40, no audio (4 avril)
+
+### 11.4 Key Findings (4 avril session)
+
+**0xC14 register timeline during Linux boot:**
+
+| Checkpoint | C14 | Windows | Notes |
+|-----------|-----|---------|-------|
+| ACM bus init (after 0x83 write) | 0x40 | 0x40 | ✅ IDENTICAL |
+| ACM Phase 1 (before I2C pkts) | 0x00 | — | Clean state |
+| ACM Phase 2 (after handshake) | 0x43 | — | Bit 0+1 set by I2C activity |
+| ACM init complete | 0x43 | — | C7C=0x1f |
+| GPIO 4 set | 0x41 | — | Bit 1 cleared |
+| Before select_out | 0x41 | 0x40 | Close to Windows |
+| After select_out | 0x43 | — | Bit 1 re-set |
+| Keepalive START | 0x41 | — | |
+| pcm_prepare (~2s later) | 0x61 | 0x40 | ❌ Bit 5 (0x20) appeared |
+
+Bit 5 (0x20) appears between keepalive START and pcm_prepare. Windows NEVER has bit 5 set (0, 0x40, 0x41 only across 1.2M reads). Root cause of bit 5 unknown.
+
+**0xC0C = 0x83 write:**
+- At ACM bus init: write 0x83 → readback 0x83 ✅ (works)
+- At pcm_prepare: write 0x83 → readback 0x03 ❌ (ignored)
+- Windows writes 0x83 only ONCE at boot, immediately followed by 0x03
+- Not a persistent state, not the cause of silence
+
+**CA0113 commands in select_out:**
+- First call from deferred work: ALL commands have 0x860=1 ✅
+- Subsequent calls by PipeWire: ALL commands have 0x860=0 ❌ (but same values already applied)
+- DAC is configured correctly on first call
 
 ---
 
@@ -528,10 +572,13 @@ Captured during active mic input (Sound Blaster Command: "Écoute de cet apparei
 - CORB boot dumps (22 mars): `~/ae9_build/docs/corb_boot_1.txt` to `corb_boot_5.txt`
 - CORB playback dumps (26 mars): `~/ae9_build/docs/corb_during_play_26mars.txt`
 - VFIO playback trace (26 mars): `~/ae9_build/docs/ae9_vfio_playback_26mars.log`
-- VFIO boot trace (25 mars): `~/ae9_build/docs/ae9_vfio_boot_25mars.log`
+- VFIO boot trace (25 mars): `~/ae9_build/docs/ae9_vfio_boot_25mars.log` (2.6M lines)
+- **VFIO playback trace (3 avril): `~/ae9_build/docs/ae9_playback_vfio_3avril.log` (94459 lines)**
 - BAR2 Windows register dump: `~/bar2_win_misc.txt`
 - CORB decoder script: `~/decode_final.py`
 - Driver source: `~/ae9_build/build/ca0132.c`
+- **Windows driver files: `~/Documents/DEV/claude/fichier ref projet ae9/creativetreiber/`**
+- **Firmware in CtxHda.sys at offset 0x3a4b0 (655856 bytes, same as ctefx-desktop.bin)**
 - oem19.inf analysis: `~/ae9_build/docs/oem19_inf_analysis.md`
 - DSP architecture: `DSP_ChipIO_Architecture_updated.md`
 - ACM protocol: `AE9_ACM_PROTOCOL_updated.md`
