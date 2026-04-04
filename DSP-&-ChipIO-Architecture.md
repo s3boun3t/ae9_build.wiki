@@ -16,52 +16,108 @@ stream management, and dual-codec architecture as it applies to the Sound Blaste
 │  │ HDA         ├──────────────────────►│  CA0132 D1  (addr=1)        │  │
 │  │ Controller  │   verbs + DMA         │  ┌────────┐  ┌───────────┐ │  │
 │  │ (BAR0)      ├──────────────────┐    │  │ 8051   │  │ Quartet   │ │  │
-│  └─────────────┘  verbs only      │    │  │ µCtrl  ├──► DSP       │ │  │
-│                   (2 ICW at boot, │    │  └────────┘  └─────┬─────┘ │  │
-│  ┌─────────────┐  EQ/DTS active)  │    └────────────────────┼───────┘  │
-│  │ Creative    │                  │                          │ I2S      │
-│  │ Extensions  ├──► MMIO (BAR2)  │    ┌──────────────────┐  │          │
-│  │ (BAR2)      │                  │    │  CA0132 D2       │  │          │
-│  └──────┬──────┘                  │    │  (addr=2)        │  │          │
-│         │                         └───►│  SPDIF Out ──────┼──┼► [Opt]  │
-│         │                              │  (idle unless    │  │          │
-│  ┌──────▼──────┐                       │   EQ/DTS active) │  │          │
-│  │   CA0113    │  I2C cmd              └──────────────────┘  │          │
-│  │ (PCI-HDA   ├──────────────────────────────────────────────┘          │
-│  │  bridge)   │                                                          │
-│  └──┬────┬────┘                                                          │
-│     │    │                                                               │
-│     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
-│     │    ├───────►│ ES9038Q2M (2ch) — Front + HP (group 0x48)        │  │
-│     │    │        │ → Swappable OpAmps → rear jacks + HDMI analog out │  │
-│     │    │        └───────────────────────────────────────────────────┘  │
-│     │    │                                                               │
-│     │    │ I2S    ┌───────────────────────────────────────────────────┐  │
-│     │    └───────►│ ESS SABRE9006(A) (8ch) — Surround (group 0x49)     │  │
+│  └─────────────┘  verbs only      │    │  │ µCtrl  ├──► DSP  ─────┼─┼──── I2S bus ──┐
+│                   (2 ICW at boot, │    │  └────────┘  └───────────┘ │  │              │
+│  ┌─────────────┐  EQ/DTS active)  │    └────────────────────────────┘  │              │
+│  │ Creative    │                  │                                     │              │
+│  │ Extensions  ├──► MMIO (BAR2)  │    ┌──────────────────┐             │              │
+│  │ (BAR2)      │                  │    │  CA0132 D2       │             │              │
+│  └──────┬──────┘                  │    │  (addr=2)        │             │              │
+│         │                         └───►│  SPDIF Out ──────┼─► [Opt]    │              │
+│         │                              │  (idle unless    │             │              │
+│  ┌──────▼──────┐                       │   EQ/DTS active) │             │              │
+│  │   CA0113    │                       └──────────────────┘             │              │
+│  │ (PCI-HDA   │                                                         │              │
+│  │  bridge)   │  DAC control (MMIO 0x200-0x210)                        │              │
+│  └──┬────┬────┘  volume, filter, mute, gain                            │              │
+│     │    │       (NOT audio signal — control only)                      │              │
+│     │    │                                                               │              │
+│     │    │ ctrl   ┌───────────────────────────────────────────────────┐  │    I2S ch0-1 │
+│     │    ├───────►│ ES9038Q2M (2ch) — Front + HP (group 0x48)   ◄────┼──┼─────────────┘
+│     │    │        │ → Swappable OpAmps (NJM2114D)                     │  │       │
+│     │    │        │ → rear 3.5mm jacks                                │  │       │
+│     │    │        │ → HDMI cable (analog out to ACM)                  │  │       │
+│     │    │        └───────────────────────────────────────────────────┘  │       │
+│     │    │                                                               │       │
+│     │    │ ctrl   ┌───────────────────────────────────────────────────┐  │  I2S ch2-7
+│     │    └───────►│ ESS SABRE9006AS (8ch) — Surround (group 0x49)◄───┼──┼───────┘
 │     │             │ → OpAmps → rear RCA outputs                       │  │
 │     │             └───────────────────────────────────────────────────┘  │
 │     │                                                                    │
-│     │  [ADC] ◄── Aux In                                                 │
+│     │  I2C bus                                                           │
+│     │  (0xC00-0xC7F)    [ADC] ◄── Aux In                               │
 │     │                                                                    │
-│     │  Analog audio + I2C + 5V + HPD  (HDMI cable mini → Type-A)       │
+│     │  HDMI cable: Analog audio (from ES9038Q2M) + I2C + 5V + HPD      │
 └─────┼────────────────────────────────────────────────────────────────────┘
+      │
+      │ I2C (0xC00)
       │
 ┌─────▼────────────────────────────────────────────────────────────────────┐
 │                    ACM Breakout Box (ANALOG ONLY)                         │
 │                                                                          │
 │  [XLR+48V]   [Mic 3.5mm]      [HP 3.5mm]   [HP 6.3mm]   [Volume Knob] │
-│      │             │                 │            │                      │
-│      │        D1 NID 0x12     ┌──────▼────────────▼──────┐              │
-│  (hypothesis:  (mic in ✅)    │ XAMP Discrete Bi-Amp     │              │
-│   D2 NID 0x12,                │ (analog in from HDMI)     │              │
-│   unconfirmed)                └───────────────────────────┘              │
+│      │             │                 │            │            │         │
+│  (hypothesis:  D1 NID 0x12    ┌──────▼────────────▼──────┐    │         │
+│   D2 NID 0x12, (confirmed     │ XAMP Discrete Bi-Amp     │  encoder    │
+│   unconfirmed)  1er avril)    │ (receives analog from    │  → I2C      │
+│                               │  ES9038Q2M via HDMI)     │  status     │
+│                               └───────────────────────────┘             │
 │                                                                          │
-│  No DAC — signal arrives already converted from ES9038Q2M on PCIe card  │
+│  No DAC — audio arrives already analog from PCIe card ES9038Q2M         │
 │                                                                          │
 │  [OLED Display]   [RGB LEDs]   [SBX Button + LED]                       │
+│   (I2C 0x11)      (I2C)        LED = DSP firmware internal state        │
+│                                 (NOT controlled by I2C gpio3 packet)     │
+│                                 (stays ON regardless of PLAY_ENHANCEMENT)│
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
+## 2. Audio Signal Flow
+
+```
+  HDA DMA (tag=5) ──► CA0132 D1 ──► Quartet DSP ──I2S──► ES9038Q2M ──analog──► OpAmps
+       ch0 advances ✅    │              │                    │                    │
+                          │         ch1/ch2 FROZEN ❌        │                    │
+                          │         (0x00010001)              │                    ├──► rear 3.5mm
+                          │                                   │                    │
+                          │                              Quartet DSP ──I2S──► SABRE9006AS ──► RCA
+                          │                                                        │
+                          │                                                   ES9038Q2M analog
+                          │                                                        │
+                          │                                                   HDMI cable
+                          │                                                        │
+                          │                                                   ACM XAMP ──► HP out
+                          │
+                     CA0113 (BAR2 MMIO)
+                       │
+                       ├── DAC register control (group 0x48/0x49)
+                       ├── I2C to ACM (0xC00-0xC7F)
+                       ├── GPIO (0x320): bit4=HP amp, bit5=DAC power
+                       └── NOT audio routing — control plane only
+```
+
+## 3. Software Control Flow
+
+```
+  Linux driver (ca0132.c)
+       │
+       ├── HDA verbs ──► 8051 µCtrl ──► Quartet DSP (SCP messages)
+       │                      │
+       │                      └──► ChipIO params (stream config, dac2port, ASI)
+       │
+       └── BAR2 MMIO ──► CA0113
+                           │
+                           ├── 0x200-0x210: DAC register commands (group 0x48/0x49)
+                           │   (volume, filter, mute, master trim, gain)
+                           │   ⚠ Requires handshake, bit 16 of 0x20c kills commands
+                           │
+                           ├── 0xC00-0xC0C: I2C controller → ACM
+                           │   (keepalive, status, heartbeat "Acm1")
+                           │   ⚠ 0xC14=0x61 under Linux vs 0x40 under Windows
+                           │
+                           └── 0x320: GPIO writew
+                               (0x0105=DAC power, 0x0104=HP amp)
+```
 **PCB photo analysis (1er avril 2026):**
 - PCIe card: "ESS 9038 DAC" (2ch ES9038Q2M, group 0x48) near swappable OpAmps
 - PCIe card: "ESS 9006 DAC for Surround" (SABRE9006A, group 0x49)
