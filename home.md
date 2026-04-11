@@ -123,13 +123,11 @@ Native Linux support for the Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 11
 3. **Reproduire les premières séquences I2C Windows** — les 18K écritures I2C sont une piste majeure non explorée
 
 ### Priorité MOYENNE
-4. **Contacter Connor McAdams** (relance) — chipio-simulator peut aider
-5. **Vérifier réponse Takashi Iwai**
-6. **Ajouter les étapes AE-7 manquantes** : chipio_8051_write_direct(0x93,0x10), chipio_set_control_param(3,3), cycle ASI 0→4→7
+4. **Ajouter les étapes AE-7 manquantes** : chipio_8051_write_direct(0x93,0x10), chipio_set_control_param(3,3), cycle ASI 0→4→7
 
 ### Priorité BASSE
-7. Push driver actuel sur GitHub + wiki update
-8. Essayer QUIRK_AE7 sur hardware AE-9 (test diagnostique)
+
+5. Essayer QUIRK_AE7 sur hardware AE-9 (test diagnostique)
 
 
 ## Build & Test
