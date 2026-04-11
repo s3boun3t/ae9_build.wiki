@@ -129,6 +129,7 @@ Native Linux support for the Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 11
 
 5. Essayer QUIRK_AE7 sur hardware AE-9 (test diagnostique)
 
+---
 
 ## Build & Test
 
