@@ -3,7 +3,7 @@
 Technical reference for the CA0132 DSP, 8051 microcontroller, ChipIO audio router,
 stream management, and dual-codec architecture for the Sound Blaster AE-9.
 
-**Last updated:** 11 avril 2026
+**Last updated:** 11 avril 2026 (soir)
 
 ---
 
@@ -17,59 +17,25 @@ stream management, and dual-codec architecture for the Sound Blaster AE-9.
 │  │ Controller  │   verbs + DMA         │  ┌────────┐  ┌───────────┐ │  │
 │  │ (BAR0)      ├──────────────────┐    │  │ 8051   │  │ Quartet   │ │  │
 │  └─────────────┘  verbs only      │    │  │ µCtrl  ├──► DSP  ─────┼─┼──── I2S bus ──┐
-│                   (2 ICW at boot, │    │  └────────┘  └───────────┘ │  │              │
-│  ┌─────────────┐  EQ/DTS active)  │    └────────────────────────────┘  │              │
+│                   (D2: idle unless │    │  └────────┘  └───────────┘ │  │              │
+│  ┌─────────────┐   EQ/DTS active) │    └────────────────────────────┘  │              │
 │  │ Creative    │                  │                                     │              │
 │  │ Extensions  ├──► MMIO (BAR2)  │    ┌──────────────────┐             │              │
 │  │ (BAR2)      │                  │    │  CA0132 D2       │             │              │
 │  └──────┬──────┘                  │    │  (addr=2)        │             │              │
 │         │                         └───►│  SPDIF Out ──────┼─► [Opt]    │              │
-│         │                              │  (idle unless    │             │              │
-│  ┌──────▼──────┐                       │   EQ/DTS active) │             │              │
-│  │   CA0113    │                       └──────────────────┘             │              │
-│  │ (PCI-HDA   │                                                         │              │
-│  │  bridge)   │  DAC control (MMIO 0x200-0x210)                        │              │
-│  └──┬────┬────┘  volume, filter, mute, gain                            │              │
-│     │    │       (NOT audio signal — control only)                      │              │
-│     │    │                                                               │              │
+│  ┌──────▼──────┐                       └──────────────────┘             │              │
+│  │   CA0113    │                                                         │              │
+│  │  (bridge)   │  DAC control (MMIO 0x200-0x210)                        │              │
+│  └──┬────┬────┘                                                          │              │
 │     │    │ ctrl   ┌───────────────────────────────────────────────────┐  │    I2S ch0-1 │
 │     │    ├───────►│ ES9038Q2M (2ch) — Front + HP (group 0x48)   ◄────┼──┼─────────────┘
-│     │    │        │ → Swappable OpAmps (NJM2114D)                     │  │       │
-│     │    │        │ → rear 3.5mm jacks                                │  │       │
-│     │    │        │ → HDMI cable (analog out to ACM)                  │  │       │
 │     │    │        └───────────────────────────────────────────────────┘  │       │
-│     │    │                                                               │       │
 │     │    │ ctrl   ┌───────────────────────────────────────────────────┐  │  I2S ch2-7
 │     │    └───────►│ ESS SABRE9006AS (8ch) — Surround (group 0x49)◄───┼──┼───────┘
-│     │             │ → OpAmps → rear RCA outputs                       │  │
 │     │             └───────────────────────────────────────────────────┘  │
-│     │                                                                    │
-│     │  I2C bus                                                           │
-│     │  (0xC00-0xC7F)    [ADC] ◄── Aux In                               │
-│     │                                                                    │
-│     │  HDMI cable: Analog audio (from ES9038Q2M) + I2C + 5V + HPD      │
+│     │  I2C (0xC00) → HDMI cable → ACM                                   │
 └─────┼────────────────────────────────────────────────────────────────────┘
-      │
-      │ I2C (0xC00)
-      │
-┌─────▼────────────────────────────────────────────────────────────────────┐
-│                    ACM Breakout Box (ANALOG ONLY)                         │
-│                                                                          │
-│  [XLR+48V]   [Mic 3.5mm]      [HP 3.5mm]   [HP 6.3mm]   [Volume Knob] │
-│      │             │                 │            │            │         │
-│  (hypothesis:  D1 NID 0x12    ┌──────▼────────────▼──────┐    │         │
-│   D2 NID 0x12, (confirmed     │ XAMP Discrete Bi-Amp     │  encoder    │
-│   unconfirmed)  1er avril)    │ (receives analog from    │  → I2C      │
-│                               │  ES9038Q2M via HDMI)     │  status     │
-│                               └───────────────────────────┘             │
-│                                                                          │
-│  No DAC — audio arrives already analog from PCIe card ES9038Q2M         │
-│                                                                          │
-│  [OLED Display]   [RGB LEDs]   [SBX Button + LED]                       │
-│   (I2C 0x11)      (I2C)        LED = DSP firmware internal state        │
-│                                 (NOT controlled by I2C gpio3 packet)     │
-│                                 (stays ON regardless of PLAY_ENHANCEMENT)│
-└──────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -335,13 +301,36 @@ at init but subsequently ignored. Under working conditions (Windows), 0xC0C read
 
 ### 7.2 CA0113 Command Interface
 
-See [AE9_ACM_PROTOCOL](AE9_ACM_PROTOCOL) §3 for full handshake and command protocol.
+The CA0113 bridge provides a MMIO command interface at BAR2+0x200-0x210 for controlling
+the ES9038Q2M and SABRE9006AS DACs (volume, filter, mute, gain).
+
+**Command protocol (type1 = ca0113_mmio_command_set):**
+```
+1. Sync: writel(0x7e, 0x210); readl(0x210); writel(0x5a, 0x210); readl(0x210); readl(0x210)
+2. Mode:  writel(0x00800005, 0x20c)
+3. Group: writel(group, 0x804)          — 0x48=ES9038Q2M, 0x49=SABRE9006AS, 0x30=CA0113
+4. Mode:  writel(0x00800005, 0x20c)
+5. Data:  writel((value<<8)|target, 0x204)
+6. Wait:  msleep(20)
+7. Read:  readl(0x860); readl(0x854); readl(0x840)
+8. End:   writel(0x00800004, 0x20c)
+```
+
+**Command protocol (type2 = ca0113_mmio_command_set_type2):**
+Same as type1 but step 2 uses `writel(0x00800003, 0x20c)` (mode3 instead of mode5).
 
 Key rules:
-- Bit 16 of 0x20c is set by the 8051 on first HDA verb — permanently blocks group 0x48/0x49 commands
-- All DAC init commands must be sent before any HDA verb
-- Never use read-modify-write on 0x20c
-- Token 0xffffff80 at 0x208 is normal (not an error)
+- The `0x860` readback may be 0 after the 8051 processes its first HDA verb — this does
+  NOT mean the command failed. Commands still reach the DAC regardless of the 0x860 value.
+- No handshake is required before sending CA0113 commands.
+- Token 0xffffff80 at 0x208 is normal (not an error).
+- `msleep(20)` between commands is required for consistent behavior.
+
+> **CORRECTION (11 avril 2026):** Earlier versions of this page stated that "bit 16
+> of 0x20c permanently blocks DAC commands" and that "all DAC init commands must be
+> sent before any HDA verb." Both claims are **incorrect**. Testing confirmed that
+> CA0113 commands reach the DAC even when 0x860 reads 0. No pre-HDA-verb ordering
+> constraint exists.
 
 ### 7.3 Post-Handshake DAC Commands
 
@@ -450,9 +439,15 @@ Commands are sent via NID 0x16 using HDA verbs.
 ### 8.4 SCP GET Limitation
 
 SCP GET commands (read DSP parameter values) require an unsolicited response from the
-DSP via a polling loop. The DSP's unsolicited response IRQ is never delivered on CA0132
-cards. This is a hardware/firmware limitation affecting all CA0132-based cards, not
-AE-9 specific. SCP SET commands (fire-and-forget) work normally.
+DSP via a polling loop. The DSP **does** generate unsolicited responses — approximately
+96 are received at boot via the `ca0132_process_dsp_response` callback. However,
+`dspio_get_response_data()` often fails to match the expected SCP header, causing
+GET requests to time out. SCP SET commands (fire-and-forget) work normally with
+zero failures when the DSP is in a healthy state.
+
+> **CORRECTION (11 avril 2026):** Earlier versions stated that unsolicited responses
+> "never fire." This is incorrect — they fire ~96 times at boot. The issue is in the
+> response header matching logic, not in IRQ delivery.
 
 ---
 
@@ -481,5 +476,11 @@ AE-9 specific. SCP SET commands (fire-and-forget) work normally.
 | MASTERCONTROL 0x80/0x00 | FLOAT_THREE | FLOAT_ONE (Normal Mode) |
 | Headphone NID | out_pins[1] = 0x0F | out_pins[2] = 0x10 |
 | ACM | No | Yes (XAMP, OLED, XLR mic, volume knob) |
-| I2C traffic at boot | Minimal | ~18,000 writes (DAC config + ACM heartbeat) |
-| PLL PMU registers | 5 entries | 7 entries (includes 0x42, 0x44, 0x45) |
+| I2C traffic at boot | Minimal | ~18,000 writes (28 unique packets — all ACM keepalive, no DAC config) |
+| PLL PMU registers | 5 entries | 7 entries (0x44, 0x43, 0x45, 0x40, 0x42, 0x41, 0x51) |
+| register_set data[0],[2] | 0x0f | 0x3f |
+| 0x01c value | 0x00880680 | 0x00880480 |
+| 0x18b030 value | 0x00000020 | 0x00000027 |
+| ca0132_alt_init GPIO | ca0113_mmio_command_set(0x30, 0x32, 0x3f) | ca0113_mmio_gpio_set(3, false) |
+| Output cmd_cnt | 6 | 4 |
+| ae5_register_set | SFR 0x90 writes | No SFR 0x90 writes |
