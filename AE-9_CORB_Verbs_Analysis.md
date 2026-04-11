@@ -1,20 +1,16 @@
 # AE-9 CORB Verbs Analysis — Boot + Playback + SBX Switch + D2 + SCP
 
-**Last updated:** 4 avril 2026 (session nuit Opus)
+**Last updated:** 11 avril 2026
 **Sources:**
-- 5 CORB boot dumps via QEMU monitor (22 mars 2026)
-- CORB playback dumps via QEMU monitor during YouTube Direct Mode (26 mars 2026)
-- VFIO playback trace: reads+writes, 158s, 1.6M lines (26 mars 2026)
 - 7 timed CORB dumps during Windows VM boot Direct Mode (28 mars 2026)
 - 11 timed CORB dumps during Windows VM boot SBX Mode (28 mars 2026)
 - 3 CORB dumps during live SBX↔Direct Mode switch (28 mars 2026)
-- BAR2 register dump from running Windows VM (28 mars 2026)
-- **5 CORB captures: mic active, mic+SBX, EQ, DTS Connect, SBX Profil (1er avril 2026)**
-- **VFIO ICW trace analysis for D2 codec (1er avril 2026)**
-- **SCP GET diagnostic on all CA0132 quirks (1er avril 2026)**
-- **VFIO playback trace: 94459 lines, 30s YouTube Direct Mode (3 avril 2026)**
-- **VFIO boot trace analysis: 2.6M lines, full BAR2 comparison (4 avril 2026)**
-- **Firmware extraction from CtxHda.sys: verified identical to ctefx-desktop.bin (4 avril 2026)**
+- 5 CORB captures: mic active, mic+SBX, EQ, DTS Connect, SBX Profil (1er avril 2026)
+- VFIO ICW trace analysis for D2 codec (1er avril 2026)
+- VFIO boot trace: 2.6M lines, full BAR2 comparison (4 avril 2026)
+- **4 CORB Normal Mode boot captures at correct CORB address 0x7ecb9 (10 avril 2026)**
+- **2 CORB Normal Mode playback captures — ALL ZEROS (10 avril 2026)**
+- **VFIO Normal Mode boot trace: 1M lines, 18K I2C writes (11 avril 2026)**
 
 ---
 
@@ -446,139 +442,123 @@ Captured during active mic input (Sound Blaster Command: "Écoute de cet apparei
 
 ---
 
-## 10. Driver Code Changes (1er avril sessions)
 
-### 10.1 Applied and Active
-
-- ASI = 8 (was 7, CORB-verified) ✅
-- Patch 0009 AND→OR bug fix ✅
-- `pe_switch_set()` called normally for AE-9 (replaces B2+B4 block) ✅
-- `select_out` standard path for AE-9 (no FLOAT_ONE→FLOAT_EIGHT hack) ✅
-- PLAY_ENHANCEMENT=0 (Direct Mode) ✅
-- D2 returns -ENODEV → snd-hda-codec-generic ✅
-- SCP GET diagnostics removed (confirmed useless on all cards) ✅
-- No CODEC_RESET in ae5_register_set for AE-9 ✅
-- No SFR 0x90 in AE-9 block ✅
-- SFR 0x93 skip for AE-9 (Connor original) ✅
-
-### 10.2 Tested and Eliminated
-
-| Change | Test | Result |
-|--------|------|--------|
-| SFR 0x93=0x10 for AE-9 | Added, built, tested | No effect on SCP or pipeline |
-| SFR 0x90 toggle for AE-9 | Added, built, tested | No effect |
-| CODEC_RESET removed | Removed, built, tested | No effect |
-| mmio_init_ae5 for AE-9 | Swapped, built, tested | DAC lights up, SCP still -EIO |
-| QUIRK_AE5 forced | Changed, built, tested | Boot OK, SCP still -EIO |
-| ctefx.bin instead of ctefx-desktop.bin | Swapped firmware | DSP loads, SCP still -EIO |
-| PLAY_ENHANCEMENT=1 (SBX boot) | Not tested this session | — |
 
 ---
 
-## 11. Remaining Action Items (1er avril soir)
+## 10. Boot Sequence — Normal Mode CORB Capture (10-11 avril 2026)
 
-### 11.1 Priority HIGH
+### 10.1 Capture Method
 
-**1. Test audio on rear RCA outputs (speakers needed)**
-- RCA outputs bypass ACM entirely (SABRE9006AS → RCA direct)
-- If RCA produces sound → DSP pipeline works, problem is ACM routing
-- If RCA is silent → DSP pipeline is broken for ALL outputs
-- User is considering purchasing speakers for this test
+CORB ring buffer dumped at 4 intervals during Normal Mode VM boot. **Critical:** early
+captures (t3-t20) used wrong CORB address (0x7ecc9 instead of 0x7ecb9) and returned
+all zeros. Only t12/t17/t22/t32 at address 0x7ecb9 contain valid data.
 
-**2. Investigate 0xC14 bit 5 (0x20)**
-- Linux: 0x61 during playback, Windows: 0x40 (never bit 5)
-- Bit 5 appears between keepalive START and pcm_prepare (~2s window)
-- Could indicate I2C controller error state
-- Correlation with silence unclear — could be symptom, not cause
+| File | Time | Content |
+|------|------|---------|
+| corb_norm_boot_t12 | t=12s | Most complete early capture: chipio writes, SCP, stream setup |
+| corb_norm_boot_t17 | t=17s | SCP modules 0x37 (mic), D1 amp gains, PLL |
+| corb_norm_boot_t22 | t=22s | Same as t17 (buffer wrapped) |
+| corb_norm_boot_t32 | t=32s | Pin controls, SET_STREAM_FORMAT, channel unmutes |
+| corb_normal_play | playback | **ALL ZEROS** — DSP is autonomous after boot |
+| corb_normal_play2 | playback | **ALL ZEROS** — confirmed |
 
-### 11.2 Priority MEDIUM
+### 10.2 Key Differences: Normal Mode vs Direct Mode
 
-**3. AUDCHSEL/CH_STAT values under Windows**
-- CH_STAT=0x74003 constant in Linux, Windows value unknown
-- AUDCHSEL=0xfff/0xf/0xf0 constant in Linux, Windows value unknown
-- Need QEMU monitor dump during active Windows playback
+| Feature | Direct Mode (28 mars) | Normal Mode (10 avril) |
+|---------|----------------------|----------------------|
+| MASTERCONTROL 0x80/0x00 | FLOAT_THREE | **FLOAT_ONE** |
+| MASTERCONTROL 0x80/0x04 | FLOAT_EIGHT | Not sent |
+| Stream 0x18 dest | 0xD1 | **0xD0** (same as AE-7) |
+| HCI 0x189000/04/08 | 0x0001F100 | **0x0001F101** (bit 0 set) |
+| HCI 0x189024 | 0x00008005 | **0x00014004** |
+| Headphone NID | 0x10 (0xC0) | 0x10 (0xC0) — same |
+| NID 0x0F | OFF (0x00) | OFF (0x00) — same |
+| NID 0x0B | OFF (0x00) | OFF (0x00) — same |
+| SET_STREAM_FORMAT | 0x0035 (6ch) | 0x0035 (6ch) — same |
+| Playback CORB | Repeating cycle | **ALL ZEROS** (DSP autonomous) |
 
-**4. SBX LED always ON**
-- LED stays lit regardless of PLAY_ENHANCEMENT value (0 or 1)
-- GPIO3 I2C packet sent correctly (0x40 = SBX OFF)
-- DSP firmware controls LED internally — ignores our SCP commands
-- May indicate DSP firmware is in fundamentally wrong state
+### 10.3 Normal Mode SCP Modules (from t12/t32)
 
-### 11.3 Eliminated (do not revisit)
+| Module | Requests | Data |
+|--------|----------|------|
+| 0x80 (MASTERCONTROL) | 0x00, 0x02, 0x0A, 0x1A, 0x1C, 0x7B | 0x00=FLOAT_ONE, others=FLOAT_ZERO |
+| 0x96 (OUTPUT) | 0x42-0x6C (channel pairs), 0x74, 0x78 | All FLOAT_ZERO (unmuted) |
+| 0x31 | 0x00 | FLOAT_ZERO |
+| 0x32 (Volume) | 0x00, 0x04, 0x06, 0x08 | Volume levels |
+| 0x37 (Mic) | 0x02, 0x04, 0x06 | Mic processing |
 
-- D2 for casque audio → proved false
-- D2 for micro → proved false
-- SCP GET as diagnostic → broken on all cards
-- mmio_init_ae9 vs ae5 → not the cause
-- CODEC_RESET, SFR 0x93, SFR 0x90 → no effect
-- Firmware swap (ctefx.bin vs ctefx-desktop.bin) → no effect
-- Keepalive "Acm1" heartbeat (0x54) at 52 pkt/s → ch1/ch2 still frozen (3 avril)
-- SCP_TRIGGER (0x0200/0x0402/0x0200) in 3 places → ch1/ch2 still frozen (3 avril)
-- PLAY_ENHANCEMENT=1 (SBX mode boot) → ch1/ch2 still frozen, LED SBX unchanged (4 avril)
-- Firmware identity: CtxHda.sys contains same DSP code as ctefx-desktop.bin (142 bytes footer diff only) (4 avril)
-- BAR2 writes match Windows: full VFIO boot trace comparison (2.6M lines), all registers identical (4 avril)
-- Format 8ch→2ch at NID 0x02 (0x47→0x41→0x31 like Windows SD_FORMAT) → no effect (4 avril)
-- readl() on 0xC00 in keepalive removed → 0xC14 changed from 0x61 to 0x63 but still not 0x40, no audio (4 avril)
+### 10.4 Normal Mode chipio_write Sequence (from t12)
 
-### 11.4 Key Findings (4 avril session)
+Five HCI stream descriptor writes, identical to AE-7:
 
-**0xC14 register timeline during Linux boot:**
+```
+chipio_write(0x00189000, 0x0001F101)
+chipio_write(0x00189004, 0x0001F101)
+chipio_write(0x00189008, 0x0001F101)
+chipio_write(0x00189024, 0x00014004)
+chipio_write(0x00189028, 0x0002000F)
+```
 
-| Checkpoint | C14 | Windows | Notes |
-|-----------|-----|---------|-------|
-| ACM bus init (after 0x83 write) | 0x40 | 0x40 | ✅ IDENTICAL |
-| ACM Phase 1 (before I2C pkts) | 0x00 | — | Clean state |
-| ACM Phase 2 (after handshake) | 0x43 | — | Bit 0+1 set by I2C activity |
-| ACM init complete | 0x43 | — | C7C=0x1f |
-| GPIO 4 set | 0x41 | — | Bit 1 cleared |
-| Before select_out | 0x41 | 0x40 | Close to Windows |
-| After select_out | 0x43 | — | Bit 1 re-set |
-| Keepalive START | 0x41 | — | |
-| pcm_prepare (~2s later) | 0x61 | 0x40 | ❌ Bit 5 (0x20) appeared |
+In t32, just before SET_STREAM_FORMAT:
+```
+chipio_read(0x0018B008)
+chipio_write(0x0018B008, 0x000000F0)
+```
 
-Bit 5 (0x20) appears between keepalive START and pcm_prepare. Windows NEVER has bit 5 set (0, 0x40, 0x41 only across 1.2M reads). Root cause of bit 5 unknown.
+### 10.5 CORB Verb Encoding — 16-bit Parameter Overflow
 
-**0xC0C = 0x83 write:**
-- At ACM bus init: write 0x83 → readback 0x83 ✅ (works)
-- At pcm_prepare: write 0x83 → readback 0x03 ❌ (ignored)
-- Windows writes 0x83 only ONCE at boot, immediately followed by 0x03
-- Not a persistent state, not the cause of silence
+The chipio_write verbs (VENDOR_CHIPIO_ADDRESS_LOW=0x000, ADDRESS_HIGH=0x100,
+DATA_LOW=0x300, DATA_HIGH=0x400) use 16-bit parameters. In the CORB ring buffer,
+the parameter overflows into the 12-bit verb field:
 
-**CA0113 commands in select_out:**
-- First call from deferred work: ALL commands have 0x860=1 ✅
-- Subsequent calls by PipeWire: ALL commands have 0x860=0 ❌ (but same values already applied)
-- DAC is configured correctly on first call
+```
+Example: chipio_write address_low = 0x9000
+  snd_hda_codec_write(codec, 0x15, 0, 0x000, 0x9000)
+  CORB word = (1<<28) | (0x15<<20) | (0x000<<8) | 0x9000 = 0x11509000
+
+  Naive decode: verb=0x090, param=0x00  ← WRONG
+  Correct:      verb=0x000, param=0x9000 ← RIGHT (16-bit param)
+```
+
+This applies to all verbs with IDs below 0x100 (0x000, 0x100, 0x200, 0x300, 0x400).
+
+### 10.6 Normal Mode Pin Control Sequence (from t32)
+
+```
+NID 0x0B  GET_PIN_CTL → SET_EAPD = 0x00
+NID 0x0B  SET_PIN_CTL = 0x00 (OFF)
+NID 0x0F  GET_PIN_CTL → SET_PIN_CTL = 0x00 (OFF)
+NID 0x10  GET_PIN_CTL → SET_PIN_CTL = 0xC0 (OUT+HP)  ← active headphone
+NID 0x02  SET_CONV stream=1, ch=0
+NID 0x02  SET_STREAM_FORMAT 0x0035 (6ch 48kHz 32bit)
+```
+
+### 10.7 ASI Initialization (from t12)
+
+```
+SET_PROC_STATE = 0x83              (confirmed at CORB index 106)
+chipio_write addr=0x17 data=0x08   (ASI = 0x08 initial)
+  ... stream setup ...
+chipio_write addr=0x17 data=0x0F   (ASI = 0x0F active)
+```
 
 ---
 
-## 12. Raw CORB Dump Files
+## 11. VFIO Normal Mode Boot Trace (11 avril 2026)
 
-| File | Location | Content |
-|------|----------|---------|
-| corb_t3 → corb_t_final | ~/ae9_build/docs/ | 7 Direct Mode boot dumps (28 mars) |
-| corb_sbx_t5 → corb_sbx_t60 | ~/ae9_build/docs/ | 11 SBX boot dumps (28 mars) |
-| corb_before/after_switch | ~/ae9_build/docs/ | SBX↔Direct switch (28 mars) |
-| bar2_win_misc, bar2_sbx | ~/ae9_build/docs/ | BAR2 register dumps (28 mars) |
-| corb_mic_active | ~/ae9_build/docs/ | Mic 3.5mm Direct (1er avril) |
-| corb_mic_sbx_active | ~/ae9_build/docs/ | Mic + SBX CrystalVoice (1er avril) |
-| corb_eq_voix | ~/ae9_build/docs/ | EQ preset + D2 SPDIF (1er avril) |
-| corb_dts_connect | ~/ae9_build/docs/ | DTS Connect + D2 SPDIF (1er avril) |
-| corb_sbx_profil | ~/ae9_build/docs/ | SBX Concert profil (1er avril) |
+BAR2 MMIO write frequency during Normal Mode boot (1M lines total):
 
----
+| Register | Write Count | Purpose |
+|----------|-------------|---------|
+| 0xC00 | 18,492 | I2C data (DAC ES9038Q2M config + ACM MIDI SysEx) |
+| 0x20C | 426 | CA0113 command engine |
+| 0x210 | 411 | CA0113 sync |
+| 0x320 | 213 | GPIO (keepalive) |
+| 0x804 | 140 | CA0113 group select |
+| 0x204 | 137 | CA0113 target register |
+| 0x304 | 16 | GPIO mask |
+| 0x208 | 12 | Handshake token |
 
-## 13. References
-
-- CORB boot dumps (22 mars): `~/ae9_build/docs/corb_boot_1.txt` to `corb_boot_5.txt`
-- CORB playback dumps (26 mars): `~/ae9_build/docs/corb_during_play_26mars.txt`
-- VFIO playback trace (26 mars): `~/ae9_build/docs/ae9_vfio_playback_26mars.log`
-- VFIO boot trace (25 mars): `~/ae9_build/docs/ae9_vfio_boot_25mars.log` (2.6M lines)
-- **VFIO playback trace (3 avril): `~/ae9_build/docs/ae9_playback_vfio_3avril.log` (94459 lines)**
-- BAR2 Windows register dump: `~/bar2_win_misc.txt`
-- CORB decoder script: `~/decode_final.py`
-- Driver source: `~/ae9_build/build/ca0132.c`
-- **Windows driver files: `~/Documents/DEV/claude/fichier ref projet ae9/creativetreiber/`**
-- **Firmware in CtxHda.sys at offset 0x3a4b0 (655856 bytes, same as ctefx-desktop.bin)**
-- oem19.inf analysis: `~/ae9_build/docs/oem19_inf_analysis.md`
-- DSP architecture: `DSP_ChipIO_Architecture_updated.md`
-- ACM protocol: `AE9_ACM_PROTOCOL_updated.md`
+The 18,492 I2C writes are primarily DAC configuration and ACM heartbeat packets
+(MIDI SysEx format: 0xF0...0xF7 with "Acm1" / "1mcA" payloads).
