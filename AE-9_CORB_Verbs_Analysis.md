@@ -17,9 +17,6 @@ Référence de décodage des formats : `include/sound/hda_verbs.h`, macros `AC_F
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # AE-9 CORB Verbs Analysis — Boot + Playback + SBX Switch + D2 + SCP
 
 **Last updated:** 11 avril 2026
@@ -584,5 +581,3 @@ BAR2 MMIO write frequency during Normal Mode boot (1M lines total):
 
 The 18,492 I2C writes are primarily DAC configuration and ACM heartbeat packets
 (MIDI SysEx format: 0xF0...0xF7 with "Acm1" / "1mcA" payloads).
-
-</details>

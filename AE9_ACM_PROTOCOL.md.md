@@ -51,9 +51,6 @@ Les tableaux physiques, GPIO et DAC historiques restent des relevés ou interpr�
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # AE-9 ACM Protocol
 
 **Last updated:** 11 avril 2026
@@ -484,6 +481,3 @@ From Windows CORB captures:
 | 0x0F | Rear HP | 0x00 (OFF) | Disabled in headphone mode |
 | 0x10 | Front HP | 0xC0 (OUT+HP) | Active headphone output |
 | 0x12 | Mic in (3.5mm) | — | D1, confirmed by CORB |
-
-
-</details>

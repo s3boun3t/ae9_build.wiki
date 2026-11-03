@@ -17,9 +17,6 @@ Les tables ci-dessous restent consultables comme archive datée. Les valeurs qui
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # DAC Register Map — AE-9 Driver Reference
 
 **Last updated:** 1er avril 2026 (session soir Opus)
@@ -219,5 +216,3 @@ then mode 5 (0x800005) to write the new value.
 - `AE9_ACM_PROTOCOL_updated.md` — CA0113 command protocol
 - `ca0132.c` — CA0113 boot command sequence
 - PCB photo analysis (1er avril 2026) — DAC chip identification
-
-</details>

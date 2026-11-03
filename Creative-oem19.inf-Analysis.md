@@ -15,9 +15,6 @@ La [version initiale de l'analyse INF](Analyse-des-fichiers-driver-creativ...) e
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # Creative oem19.inf Analysis
 
 **Last updated:** 27 mars 2026
@@ -196,5 +193,3 @@ The **10 second delay** is notable — Windows waits 10 seconds after boot befor
 - `ca0132.c` lines 1349-1380 — AE-9 pin configs (verified match INF)
 - `ae9_corb_boot_analysis.md` — CORB comparison document
 - `DSP_ChipIO_Architecture.md` — Stream and routing reference
-
-</details>

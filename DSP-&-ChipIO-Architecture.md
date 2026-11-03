@@ -25,9 +25,6 @@ Les essais locaux plus récents du cœur HDA à portée PCI et de l'émission mo
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # DSP & ChipIO Architecture — AE-9 Technical Reference
 
 Technical reference for the CA0132 DSP, 8051 microcontroller, ChipIO audio router,
@@ -514,5 +511,3 @@ zero failures when the DSP is in a healthy state.
 | ca0132_alt_init GPIO | ca0113_mmio_command_set(0x30, 0x32, 0x3f) | ca0113_mmio_gpio_set(3, false) |
 | Output cmd_cnt | 6 | 4 |
 | ae5_register_set | SFR 0x90 writes | No SFR 0x90 writes |
-
-</details>

@@ -17,9 +17,6 @@ Les anciennes commandes, valeurs et conclusions sont gardées dans l'archive ci-
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # AE-9 CORB Boot Analysis — Windows vs Linux Init Comparison
 
 **Date initiale:** 22 mars 2026
@@ -222,5 +219,3 @@ problème est DSP (silence partout) ou routing ACM (son sur RCA mais pas sur cas
 - Analyse CORB détaillée : [AE9 CORB Verbs Analysis](AE9-CORB-Verbs-Analysis)
 - Architecture : [DSP & ChipIO Architecture](DSP-ChipIO-Architecture)
 - ACM Protocol : [AE9 ACM Protocol](AE9-ACM-PROTOCOL)
-
-</details>

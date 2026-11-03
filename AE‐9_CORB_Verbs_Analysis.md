@@ -14,9 +14,6 @@ Voir l'[accueil](home) pour l'état publié.
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # AE-9 CORB Verbs Analysis — Windows Direct Mode
 
 ## Source
@@ -327,5 +324,3 @@ vers l'ACM et l'ES9038Q2M.
 4. **Le stream tag** est 6 (0x0610). À vérifier que notre driver utilise le même.
 
 5. **L'écriture à 0x19042C = 1** est un stream enable qui n'est pas dans notre code.
-
-</details>

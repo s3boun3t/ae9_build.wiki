@@ -15,9 +15,6 @@ Voir l'[accueil](home) et la [référence de code](https://github.com/s3boun3t/a
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # Creative oem19.inf Analysis — AE-9 Driver Configuration
 
 Analysis of the Creative Windows driver INF file (`oem19.inf`) for AE-9 specific settings. This file contains pin configurations, codec settings, and hardware parameters that the Windows driver reads from the registry at boot time.
@@ -218,5 +215,3 @@ The pin configs for NID 0x0F are **identical** between AE-5 and AE-9 in the INF.
 - `ca0132.c` lines 1357-1380 — Current AE-9 pin configs
 - `ae9_corb_boot_analysis.md` — CORB comparison document
 - `DSP_ChipIO_Architecture.md` — Stream and routing reference
-
-</details>

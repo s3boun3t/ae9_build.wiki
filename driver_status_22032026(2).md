@@ -14,9 +14,6 @@ Aucun ancien correctif, accès matériel ou protocole de capture n'est réappliq
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # PASSATION — Session 22 mars 2026 (fin)
 
 ## Statut : SILENCE PERSISTE — Analyse CORB terminée, écarts identifiés
@@ -127,5 +124,3 @@ observer comment le 8051 configure stream 0x11 (HDA→DSP).
 - `CLAUDE.md` (kernel 6.17.0-19, état actuel)
 - `AE9_ACM_PROTOCOL_wiki.md` (ajouter les conn rates)
 - GitHub ae9_build (sync)
-
-</details>

@@ -16,9 +16,6 @@ Pour le fonctionnement actuel, consulter l'[accueil](home), le [protocole ACM](A
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # Creative Sound Blaster AE-9 — Analyse des fichiers driver Windows
 ## Package: CtxHda v6.0.105.0065 (2022-11-24)
 ## Analysé le 2026-03-17 pour handoff Opus
@@ -585,5 +582,3 @@ Pour le trouver : depuis la VM Windows, dans regedit :
 ```
 HKLM\SYSTEM\CurrentControlSet\Control\CtxHda\DspImage
 ```
-
-</details>

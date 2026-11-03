@@ -14,9 +14,6 @@ Voir l'[accueil](home) pour la version publiée. Les données historiques sont c
 
 ---
 
-<details>
-<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
-
 # HANDOFF — Session Opus 16 mars 2026 (session 2)
 
 ## Statut : BLOQUÉ — Root cause identifiée
@@ -174,5 +171,3 @@ msleep(50);
 
 Le meilleur endroit est dans `ca0132_alt_init_chip()` ou au début de
 `ae5_post_dsp_setup_ports()` — avant toute commande CA0113.
-
-</details>
