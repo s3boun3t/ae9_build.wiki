@@ -1,5 +1,27 @@
 # AE-9 CORB Verbs Analysis — Boot + Playback + SBX Switch + D2 + SCP
 
+## Relecture du 3 novembre 2026
+
+Cette page reste l'analyse historique combinée des captures Direct/SBX/Normal de mars-avril. Elle n'est pas un état de compatibilité du pilote actuel. Les captures et les séquences brutes sont conservées dans l'archive ci-dessous.
+
+Corrections de portée et de décodage :
+
+1. **D2 :** zéro commande pendant certaines captures Windows ne prouve pas « S/PDIF uniquement ». Le [pilote publié](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L7700) expose aussi la capture analogique secondaire ; le boîtier ACM ne doit pas être assimilé à D2.
+2. **SCP GET :** la généralisation « cassé sur TOUTES les cartes » n'est pas établie par des essais de quirks sur la même carte. La page [Architecture](DSP-%26-ChipIO-Architecture) conservait déjà un correctif du 11 avril indiquant des réponses reçues au boot, en contradiction avec « callback jamais déclenché ».
+3. **`0xC0C`/`0xC14` :** ce sont les registres UART LCR/LSR utilisés par le code ACM. Le bit 5 de LSR n'est pas en soi un défaut DSP ou un bit I²C propre à Linux.
+4. **Formats HDA :** `0x0031` = 48 kHz, 24 bits, 2 canaux ; `0x0035` = 48 kHz, 24 bits, 6 canaux. Les anciens libellés 32 bits ou 44,1 kHz/16 bits accolés à ces mêmes mots sont incorrects. Le conteneur PCM ALSA peut avoir une taille différente.
+5. **Conclusions sur le code :** « toutes les commandes correspondent » ou « pas implémenté dans notre driver » s'appliquent aux révisions de la capture. Le pilote publié dérive maintenant de DarkNikGr et comprend l'overlay de sortie, les contrôles partagés et les changements d'affichage.
+6. **Comptages UART :** les écritures observées autour de `0xC00` ne prouvent pas qu'il manque autant de commandes DAC.
+
+Référence de décodage des formats : `include/sound/hda_verbs.h`, macros `AC_FMT_BASE_48K`, `AC_FMT_BITS_24`, `AC_FMT_CHAN_MASK`, vérifiées dans les en-têtes XanMod 7.2.14. Ne pas rejouer les séquences historiques comme protocole d'essai. Voir l'[accueil](home).
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# AE-9 CORB Verbs Analysis — Boot + Playback + SBX Switch + D2 + SCP
+
 **Last updated:** 11 avril 2026
 **Sources:**
 - 7 timed CORB dumps during Windows VM boot Direct Mode (28 mars 2026)
@@ -562,3 +584,5 @@ BAR2 MMIO write frequency during Normal Mode boot (1M lines total):
 
 The 18,492 I2C writes are primarily DAC configuration and ACM heartbeat packets
 (MIDI SysEx format: 0xF0...0xF7 with "Acm1" / "1mcA" payloads).
+
+</details>

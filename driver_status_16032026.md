@@ -1,5 +1,24 @@
 # HANDOFF — Session Opus 16 mars 2026 (session 2)
 
+## Archive du 16 mars 2026 — relecture du 3 novembre 2026
+
+Ce document est un compte rendu d'investigation, pas un guide d'installation ou un état actuel.
+
+- Son début annonce un bit 23 impossible à écrire ; sa propre mise à jour finale indique au contraire qu'une écriture depuis le noyau fonctionne. Ces observations doivent être lues dans leur ordre historique.
+- Le lien causal entre ordre BAR2/BAR0 et panne n'est pas établi par la seule chronologie Windows. Les propositions de hook dans `snd-hda-intel`, de registre PCI ou d'écriture MMIO ne sont pas des tests à relancer automatiquement.
+- La lecture casque fonctionne désormais sur la configuration de référence avec une autre base de pilote et une adaptation ABI.
+- Les chemins `build/ca0132.c`, adresses PCI et noyaux de cette page ne correspondent pas au dépôt courant.
+- Les symboles « validé », « confirmé » et « root cause » du texte désignent les affirmations de cette session, sans requalification matérielle dans cet audit.
+
+Voir l'[accueil](home) pour la version publiée. Les données historiques sont conservées ci-dessous.
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# HANDOFF — Session Opus 16 mars 2026 (session 2)
+
 ## Statut : BLOQUÉ — Root cause identifiée
 
 ## Résumé direct
@@ -155,3 +174,5 @@ msleep(50);
 
 Le meilleur endroit est dans `ca0132_alt_init_chip()` ou au début de
 `ae5_post_dsp_setup_ports()` — avant toute commande CA0113.
+
+</details>

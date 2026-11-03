@@ -1,5 +1,27 @@
 # AE-9 CORB Boot Analysis — Windows vs Linux Init Comparison
 
+## Comparaison historique du 4 avril — relecture du 3 novembre 2026
+
+La comparaison ci-dessous conserve la trace de l'ancien silence. Ses conclusions « aucune différence connue », « tout est identique » et « le problème est dans un état firmware inaccessible » ne sont pas un diagnostic actuel.
+
+Les observations plus récentes à prendre en compte :
+
+- Le pilote publié dérive de DarkNikGr, demande un overlay DSP de sortie et possède des chemins ACM et ALSA différents de ceux comparés en avril.
+- Une incompatibilité de structure `hda_multi_out` avec les helpers ALSA du noyau XanMod 7.2.14 a été corrigée avant validation du son. La réussite du téléchargement DSP ne suffit donc pas à exclure un problème de pilote ou d'ABI.
+- `0xC0C` et `0xC14` sont traités comme LCR/LSR UART. Leur ancienne interprétation I²C/I²S ne démontre pas un état interne du DSP.
+- Le mot de format HDA `0x0031` correspond à 48 kHz, 24 bits, stéréo ; il n'est pas un format 32 bits sur le lien HDA.
+- La lecture casque est validée sur la configuration de référence. Les sorties RCA, le multicanal, la capture et la veille ne deviennent pas validés par cette seule observation.
+- Les conclusions sur le rôle de chaque keepalive et sur l'identité de toutes les écritures restent limitées aux captures examinées. Ne pas rejouer leurs valeurs comme réglage matériel.
+
+Les anciennes commandes, valeurs et conclusions sont gardées dans l'archive ci-dessous. Voir l'[accueil](home) pour l'état courant et le périmètre publié.
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# AE-9 CORB Boot Analysis — Windows vs Linux Init Comparison
+
 **Date initiale:** 22 mars 2026
 **Dernière mise à jour:** 4 avril 2026 (session nuit Opus)
 **Sources:**
@@ -200,3 +222,5 @@ problème est DSP (silence partout) ou routing ACM (son sur RCA mais pas sur cas
 - Analyse CORB détaillée : [AE9 CORB Verbs Analysis](AE9-CORB-Verbs-Analysis)
 - Architecture : [DSP & ChipIO Architecture](DSP-ChipIO-Architecture)
 - ACM Protocol : [AE9 ACM Protocol](AE9-ACM-PROTOCOL)
+
+</details>

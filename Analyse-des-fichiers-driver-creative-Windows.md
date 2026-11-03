@@ -1,4 +1,25 @@
 # Creative Sound Blaster AE-9 — Analyse des fichiers driver Windows
+
+## Analyse des fichiers Windows de mars 2026 — relecture du 3 novembre 2026
+
+Les inventaires de fichiers, versions, chaînes et exports restent utiles pour retrouver les observations du package `CtxHda v6.0.105.0065`. Les priorités d'implémentation et les hypothèses de silence sont historiques.
+
+- `CtxHda.sys` a aussi un intérêt pour le firmware : le pilote actuel demande un overlay de sortie `ae9-dsp-output-overlay.bin`, extrait du pilote Creative. Le réduire à une couche PCI de faible intérêt ne reflète plus les connaissances utilisées par le projet.
+- L'absence de son n'est plus le statut général : la lecture casque, le volume et le muet sont validés sur la machine de référence avec la version publiée.
+- Ne pas assimiler `UseSPDIFDAC` à la cause confirmée du silence ni déduire un trajet physique ou des GPIO du seul nom des clés.
+- Les valeurs de champs et les listes d'exports décrivent cette version Windows seulement. Les fichiers `.hda` identifiés plus loin comme catalogues ne doivent pas rester présentés comme firmwares à extraire dans le tableau initial.
+- La valeur signée `0xfffff682 = -2430` représente −24,3 dB si l'unité est 0,01 dB ; l'autre libellé −25,0 dB de la page est une erreur numérique.
+- Les services Windows n'impliquent pas qu'un service Linux équivalent soit obligatoire. Le service ACM tourne déjà dans le pilote ; notre dépôt minimal ne distribue pas les scripts de session de DarkNikGr.
+- Aucune nouvelle analyse des binaires propriétaires ou de leur DRM n'a été faite ici. Les affirmations sur le lieu exact d'exécution des effets restent attribuées à l'analyse historique.
+
+Pour le fonctionnement actuel, consulter l'[accueil](home), le [protocole ACM](AE9_ACM_PROTOCOL.md) et le [code publié](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c).
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# Creative Sound Blaster AE-9 — Analyse des fichiers driver Windows
 ## Package: CtxHda v6.0.105.0065 (2022-11-24)
 ## Analysé le 2026-03-17 pour handoff Opus
 
@@ -563,3 +584,6 @@ Probablement dans `C:\Windows\System32\drivers\` ou un répertoire Creative.
 Pour le trouver : depuis la VM Windows, dans regedit :
 ```
 HKLM\SYSTEM\CurrentControlSet\Control\CtxHda\DspImage
+```
+
+</details>

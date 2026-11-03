@@ -1,5 +1,24 @@
 # AE-9 CORB Verbs Analysis — Windows Direct Mode
 
+## Archive Direct Mode du 16 mars — relecture du 3 novembre 2026
+
+Cette page utilise un tiret Unicode dans son nom et constitue une analyse plus ancienne que la [page CORB combinée](AE-9_CORB_Verbs_Analysis). Elle est conservée pour ses captures ; les deux URL ne sont pas des doublons strictement identiques.
+
+- Les propositions d'ajout dans `pcm_prepare` sont historiques et ne sont pas des étapes restant automatiquement à réaliser sur le pilote publié.
+- Les identifiants sélectionnés par PARAM_EX `0x717/0x718` ne sont pas à confondre avec des adresses mémoire ChipIO.
+- `0x0031` se décode en 48 kHz / 24 bits / 2 canaux ; `0x0035` en 48 kHz / 24 bits / 6 canaux selon les en-têtes HDA, et non en 44,1 kHz / 16 bits.
+- Un numéro de stream tag Windows n'est pas une valeur à imposer à ALSA : les tags dépendent de l'allocation effective.
+- Les mentions « notre driver n'écrit pas… » se rapportent au code de mars. Aucun rejeu des écritures 8051 ou du routeur n'a été autorisé par cette relecture.
+
+Voir l'[accueil](home) pour l'état publié.
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# AE-9 CORB Verbs Analysis — Windows Direct Mode
+
 ## Source
 CORB ring buffer dumped via `qemu-monitor-command xp /256xw 0x7ecc9000`
 pendant playback Windows en Direct Mode (SBX OFF, 24bit/48kHz, casque).
@@ -308,3 +327,5 @@ vers l'ACM et l'ES9038Q2M.
 4. **Le stream tag** est 6 (0x0610). À vérifier que notre driver utilise le même.
 
 5. **L'écriture à 0x19042C = 1** est un stream enable qui n'est pas dans notre code.
+
+</details>

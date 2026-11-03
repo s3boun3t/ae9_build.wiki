@@ -1,5 +1,35 @@
 # DSP & ChipIO Architecture — AE-9 Technical Reference
 
+## État de la référence au 3 novembre 2026
+
+La référence logicielle actuelle est [`bb23212`](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c), dérivée de DarkNikGr `f33f44c`, avec deux modules externes : `snd-hda-core` et `snd-hda-codec-ca0132`. Les diagrammes et tableaux de l'archive ci-dessous décrivent l'ancien travail, pas automatiquement cette version.
+
+### Corrections établies ou limites à respecter
+
+- **D1/D2 :** D2 n'est pas le boîtier ACM. Le [code de construction des PCM](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L7700) expose aussi de la capture analogique secondaire. Les anciennes captures sans verbes D2 pendant la lecture casque ne prouvent pas une fonction matérielle exclusivement S/PDIF.
+- **ACM :** BAR2+`0xC00`/`0xC0C`/`0xC14` est utilisé comme UART par le pilote. Le « RUN bit I²S » attribué à `0xC0C` ne doit plus servir de preuve que le DSP produit ou non du son. Voir le [protocole ACM](AE9_ACM_PROTOCOL.md).
+- **Moteur DAC :** les commandes CA0113 `0x48`/`0x49` et le transport UART ACM sont distincts. La correction interne du 11 avril, déjà conservée dans l'archive, contredit l'ancien verrouillage supposé par le bit 16 ; un readback `0x860=0` ne suffit pas à conclure à un échec.
+- **SCP GET :** l'archive rapporte des réponses spontanées reçues au boot, puis des difficultés de rapprochement des en-têtes. Elle ne justifie donc ni « callback jamais déclenché » ni « tous les CA0132 sont défectueux ». Aucun nouveau diagnostic SCP global n'a été réalisé pour cette mise à jour documentaire.
+- **Firmware :** le [code demande aussi `ae9-dsp-output-overlay.bin`](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L9070), fragment de programme DSP de 432 octets. L'identité supposée du seul firmware principal avec Windows ne suffit pas à déclarer toute l'initialisation identique.
+- **DMA et routeur :** les valeurs de mars-avril sont liées à leurs captures. Ne pas déduire le résultat audible du seul registre `ACTIVE`, ni transformer les anciens compteurs figés en panne actuelle.
+- **Découpage des champs du routeur :** la description historique « bits 31:18 = 1 » est incompatible avec l'exemple `0x0001E0C0` (ces bits valent 0). Le découpage exact doit être revalidé avant d'écrire un décodeur.
+- **Espaces d'adressage :** offsets MMIO BAR2, paramètres ChipIO/8051 et adresses mémoire DSP ne sont pas interchangeables. Les verbs PARAM_EX `0x717/0x718` transportent un identifiant puis sa valeur ; ils ne sont pas à traiter automatiquement comme des adresses de mémoire ChipIO.
+
+### Intégration ALSA et ABI
+
+Le conflit de profil casque qui coupait `Front` est traité par un contrôle partagé `Headphone+LO`. Le Master utilise les pas dB annoncés par ALSA ; l'ACM affiche le gain effectif. La synchronisation volume/muet utilise le mélangeur matériel ; une ancienne règle `api.alsa.soft-mixer=true` doit être corrigée si elle subsiste.
+
+L'adaptation de [`hda_multi_out`](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/hda_local.h#L205) ajoute `share_spdif_kctl` pour le noyau XanMod 7.2.14 étudié. Son absence faisait chevaucher une écriture du helper SPDIF natif avec les broches de sortie. Cette compatibilité de structure doit être vérifiée pour toute nouvelle cible ; compiler ne suffit pas.
+
+Les essais locaux plus récents du cœur HDA à portée PCI et de l'émission molette ne sont pas inclus dans le commit publié ci-dessus. Voir l'[accueil](home) pour la séparation entre publication et expérimentation.
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# DSP & ChipIO Architecture — AE-9 Technical Reference
+
 Technical reference for the CA0132 DSP, 8051 microcontroller, ChipIO audio router,
 stream management, and dual-codec architecture for the Sound Blaster AE-9.
 
@@ -484,3 +514,5 @@ zero failures when the DSP is in a healthy state.
 | ca0132_alt_init GPIO | ca0113_mmio_command_set(0x30, 0x32, 0x3f) | ca0113_mmio_gpio_set(3, false) |
 | Output cmd_cnt | 6 | 4 |
 | ae5_register_set | SFR 0x90 writes | No SFR 0x90 writes |
+
+</details>

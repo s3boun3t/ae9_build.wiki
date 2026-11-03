@@ -1,1 +1,1 @@
-AE-9 Linux Driver Project · [Repo](https://github.com/s3boun3t/ae9_build) · Kernel: `patch_ca0132.c` · Status: 🔴 WIP
+AE-9 Linux — [État au 3 novembre 2026](home) · [Code publié](https://github.com/s3boun3t/ae9_build/tree/bb232128326ab991e97d446e344d709ce6ae21bb) · Développement expérimental ; validations limitées aux configurations documentées.

@@ -1,5 +1,61 @@
 # AE-9 ACM Protocol
 
+## État de la référence au 3 novembre 2026
+
+Le transport décrit ci-dessous est celui du [pilote publié `bb23212`](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L9552). Les anciens décodages de mars-avril sont conservés dans l'archive en bas de page ; ils ne constituent pas une procédure d'accès matériel.
+
+### Transport ACM : UART, distinct des commandes DAC
+
+Le pilote utilise une UART dans BAR2 pour les trames ACM encadrées par `F0 … F7`. Il ne traite pas ces octets comme des adresses I²C de DAC. Le moteur de commandes CA0113 des groupes `0x48`/`0x49` est un autre chemin.
+
+| Offset BAR2 | Symbole dans le pilote | Usage dans le pilote |
+|---|---|---|
+| `0xC00` | `AE9_U_RBR` / `AE9_U_THR` / `AE9_U_DLL` | Réception, émission ou diviseur selon le mode UART |
+| `0xC04` | `AE9_U_DLM` | Partie haute du diviseur |
+| `0xC0C` | `AE9_U_LCR` | Configuration de ligne ; pas un indicateur I²S RUN |
+| `0xC14` | `AE9_U_LSR` | État de ligne ; bit 0 utilisé pour RX, bit 5 consulté par l'ancien émetteur |
+| `0xC7C` | `AE9_U_STS` | Le nouvel émetteur d'affichage teste le bit 1 du DWORD avant émission |
+
+Cette table décrit le code et les transactions essayées, pas une fiche technique complète du bloc CA0113. Les anciennes interprétations « I2C_TRIGGER », « I2S RUN » et « ACM_PRESENCE » ne doivent plus servir à diagnostiquer ces offsets.
+
+### Trames utilisées actuellement
+
+| Fonction | Requête | Réponse / interprétation retenue |
+|---|---|---|
+| Lecture d'un registre ACM | `F0 83 01 reg F7` | `F0 83 02 reg valeur F7`, contrôlée sur 6 octets pour le firmware ACM `0x019589c8` |
+| Écriture de bits ACM | `F0 03 03 reg valeur masque F7` | Mise à jour masquée d'un registre ACM |
+| Bouton | `F0 B1 01 n F7` | Requête de bouton ; B1 n'est pas un simple « DAC channel enable » |
+| Molette | `F0 C2 00 F7` | Réponse de mouvement de molette ; C2 n'est pas une simple synchronisation d'horloge |
+| Affichage | Trame de type `0x11` | Texte volume, muet ou mode |
+| Sonde ACM | `F0 81 00 F7` | Échange conservé dans l'entretien |
+
+La présence physique du casque est obtenue dans le [registre ACM 2, bit `0x20` actif bas](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L9962). L'amplificateur casque utilise un autre bit : registre 2, bit `0x40`. Ces deux rôles ne doivent pas être confondus avec les offsets BAR2.
+
+### Entretien et réactivité
+
+Le [worker ACM](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L10187) écrit la commande GPIO `0x0105` au début d'un passage de service complet. Le maintien de communication conserve cinq échanges dans `ae9_acm_keepalive()` ; les boutons, la molette, le mode et l'affichage ont leurs propres traitements.
+
+Les délais programmés de service sont 500 ms au repos et 50 ms en mode rapide. Ils s'ajoutent au temps des transactions : ce ne sont pas des périodes réelles garanties. Les changements Mint peuvent demander un travail d'affichage après 20 ms, avec un espacement de 50 ms lorsque le canal est disponible. Un entretien déjà en cours reste bloquant.
+
+L'affirmation historique « 15 paquets I²C toutes les 500 ms » ne décrit pas ce code. Le rôle indispensable de chaque échange, et un éventuel délai de watchdog matériel, n'ont pas été isolés par des essais de suppression ; ne pas les présenter comme prouvés.
+
+### D1, D2 et câblage
+
+D2 est un codec HDA secondaire, pas le nom du boîtier ACM. Le code expose aussi un chemin de capture analogique secondaire : « D2 exclusivement S/PDIF » est donc une généralisation excessive des anciennes captures Windows. Cela ne démontre pas à lui seul le câblage de chaque prise XLR/3,5 mm ni le bon fonctionnement de toutes les entrées.
+
+### Identifiants de flags : correction
+
+Dans l'enum [`control_flag_id`](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L940), `SPDIF2OUT=4`, `DAC_96KHZ=8` et `DSP_96KHZ=9`. Les identifiants historiques 12/17/16 donnés plus bas pour ces mêmes noms ne sont pas ceux du pilote publié. L'initialisation alternative fixe `SPDIF2OUT` à 0 ; une clé Windows `UseSPDIFDAC` ne doit pas être assimilée directement à ce flag.
+
+Les tableaux physiques, GPIO et DAC historiques restent des relevés ou interprétations à qualifier par leur capture et leur version. Voir l'[accueil](home) pour l'état testé.
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# AE-9 ACM Protocol
+
 **Last updated:** 11 avril 2026
 
 ---
@@ -428,3 +484,6 @@ From Windows CORB captures:
 | 0x0F | Rear HP | 0x00 (OFF) | Disabled in headphone mode |
 | 0x10 | Front HP | 0xC0 (OUT+HP) | Active headphone output |
 | 0x12 | Mic in (3.5mm) | — | D1, confirmed by CORB |
+
+
+</details>

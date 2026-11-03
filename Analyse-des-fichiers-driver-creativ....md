@@ -1,5 +1,25 @@
 # Creative oem19.inf Analysis — AE-9 Driver Configuration
 
+## Analyse INF initiale — relecture du 3 novembre 2026
+
+Le titre historique de cette page est trompeur : son contenu est une analyse initiale de `oem19.inf`, avec des comparaisons contre un ancien pilote. La [page INF du 27 mars](Creative-oem19.inf-Analysis) en est une révision différente ; elles sont conservées séparément.
+
+- Les valeurs du package Windows restent des relevés à rattacher à ce package. Les colonnes « Our Driver » et les listes d'actions ne décrivent pas le code `bb23212`.
+- D2 / `1102:0072` désigne le codec secondaire ; son association à un pilote Microsoft n'en fait pas le boîtier ACM.
+- `UseSPDIFDAC` n'est pas une preuve suffisante du trajet audio physique et ne se transpose pas directement en `CONTROL_FLAG_SPDIF2OUT`. Le code publié définit ce flag à 4 et l'initialise à 0 dans le chemin alternatif.
+- Un nom de clé tel que `Front_MutePin` ne suffit pas à transformer son encodage en numéro de GPIO à écrire. Le pilote utilise aussi des commandes DAC et des registres ACM.
+- Le conflit casque de `Front` a depuis été traité par `Headphone+LO`. Les anciennes priorités de pin config ne sont donc pas une procédure d'installation.
+- Les interprétations de port mapping et du délai de service Windows restent à confirmer dans leur contexte ; aucun ajout de temporisation arbitraire n'est recommandé.
+
+Voir l'[accueil](home) et la [référence de code](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c).
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# Creative oem19.inf Analysis — AE-9 Driver Configuration
+
 Analysis of the Creative Windows driver INF file (`oem19.inf`) for AE-9 specific settings. This file contains pin configurations, codec settings, and hardware parameters that the Windows driver reads from the registry at boot time.
 
 **Source:** `oem19.inf` from Creative Sound Blaster Windows driver package
@@ -198,3 +218,5 @@ The pin configs for NID 0x0F are **identical** between AE-5 and AE-9 in the INF.
 - `ca0132.c` lines 1357-1380 — Current AE-9 pin configs
 - `ae9_corb_boot_analysis.md` — CORB comparison document
 - `DSP_ChipIO_Architecture.md` — Stream and routing reference
+
+</details>

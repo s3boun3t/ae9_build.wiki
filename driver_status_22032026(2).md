@@ -1,5 +1,24 @@
 # PASSATION — Session 22 mars 2026 (fin)
 
+## Archive du 22 mars 2026 — relecture du 3 novembre 2026
+
+Cette passation conserve les observations et hypothèses du 22 mars. Le statut « silence persiste » ne décrit plus l'état du pilote actuel.
+
+- Une modification appliquée, ou une commande acceptée, n'est pas à elle seule un correctif matériel validé.
+- Les octets décrits comme « connection rates » doivent être redécodés dans leur protocole PARAM_EX ; ne pas les recopier comme fréquences d'échantillonnage.
+- `0x0031` se décode en 48 kHz / 24 bits / 2 canaux sur le lien HDA, pas en 32 bits. Les tags de stream sont alloués et ne sont pas des constantes à imposer.
+- Les propositions d'ajout dans `pcm_prepare` et les tests de simulateur sont des suites proposées à cette époque, pas la feuille de route actuelle.
+- Le dépôt publié utilise `driver/ca0132/ca0132.c` et `driver/hda-core/`, avec des sources et une ABI vérifiées pour la cible documentée sur l'[accueil](home).
+
+Aucun ancien correctif, accès matériel ou protocole de capture n'est réappliqué par cette relecture.
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# PASSATION — Session 22 mars 2026 (fin)
+
 ## Statut : SILENCE PERSISTE — Analyse CORB terminée, écarts identifiés
 
 ---
@@ -108,3 +127,5 @@ observer comment le 8051 configure stream 0x11 (HDA→DSP).
 - `CLAUDE.md` (kernel 6.17.0-19, état actuel)
 - `AE9_ACM_PROTOCOL_wiki.md` (ajouter les conn rates)
 - GitHub ae9_build (sync)
+
+</details>

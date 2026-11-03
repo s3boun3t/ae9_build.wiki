@@ -1,5 +1,25 @@
 # Creative oem19.inf Analysis
 
+## Analyse INF du 27 mars — relecture du 3 novembre 2026
+
+Conserver les tables du package Windows comme références historiques ; ne pas présenter leur colonne « Our Driver » ni les listes « Done / Not Yet Implemented » comme l'état du pilote publié.
+
+- `1102:0072` est le codec HDA secondaire D2, pas un identifiant du boîtier ACM.
+- L'équivalence annoncée `UseSPDIFDAC = SPDIF2OUT=1` n'est pas celle du [code publié](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L10438) : son chemin alternatif fixe `CONTROL_FLAG_SPDIF2OUT` à 0. La signification d'une clé Windows ne peut pas être transposée par son nom seul.
+- Les interprétations de GPIO, ConfigEx et port mapping demandent le décodage du package Windows et la preuve matérielle correspondante ; les niveaux « high/low » contradictoires entre anciennes pages ne doivent pas être appliqués tels quels.
+- La coupure de sortie et la sélection casque utilisent maintenant les commandes décrites dans le [protocole ACM](AE9_ACM_PROTOCOL.md), et le contrôle ALSA partagé `Headphone+LO`.
+- Les réglages de volume Windows sont des valeurs du package, pas des valeurs de démarrage recommandées pour Linux. En particulier `0xfffff682` signé vaut −2430, soit −24,3 dB lorsque l'unité est 0,01 dB.
+- Aucun recontrôle complet du fichier INF propriétaire n'a été réalisé dans cet audit ; les valeurs brutes ne sont pas certifiées à nouveau.
+
+La [version initiale de l'analyse INF](Analyse-des-fichiers-driver-creativ...) et l'[analyse générale des fichiers Windows](Analyse-des-fichiers-driver-creative-Windows) sont des documents distincts.
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# Creative oem19.inf Analysis
+
 **Last updated:** 27 mars 2026
 **Source:** `oem19.inf` from Creative Sound Blaster Windows driver package
 **AE-9 SSID:** `11020071` (codec addr 1), `11020072` (codec addr 2, D2/ACM)
@@ -176,3 +196,5 @@ The **10 second delay** is notable — Windows waits 10 seconds after boot befor
 - `ca0132.c` lines 1349-1380 — AE-9 pin configs (verified match INF)
 - `ae9_corb_boot_analysis.md` — CORB comparison document
 - `DSP_ChipIO_Architecture.md` — Stream and routing reference
+
+</details>

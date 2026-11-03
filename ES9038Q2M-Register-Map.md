@@ -1,5 +1,27 @@
 # DAC Register Map — AE-9 Driver Reference
 
+## État de la référence au 3 novembre 2026
+
+Cette page conserve les tableaux issus du travail de mars-avril ; ils ne sont pas une fiche technique exhaustive des deux DAC. Les groupes CA0113 `0x48` et `0x49` doivent rester distincts. La présence des deux DAC sur la carte PCIe et le transport analogique vers l'ACM restent le modèle utilisé par le projet ; le câblage de chaque sortie n'a pas été requalifié ici.
+
+### Ce que fait le pilote publié
+
+- Le [routage `ae9_apply_output_path()`](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L9910) maintient l'ES9038 en fonctionnement et utilise `0x1D=0x80/0x40` comme commande de coupure de la sortie ligne, combinée au bit d'amplificateur casque dans l'ACM. La fonction réelle de ce registre n'est pas déterminable par la seule absence d'une entrée dans une fiche technique publique.
+- L'affirmation historique catégorique « `0x1D` n'est PAS un registre de mute » est donc à retirer comme conclusion opérationnelle. Le comportement décrit dans le code repose sur les observations rapportées pour les cartes essayées ; il ne fournit pas une spécification universelle du silicium.
+- Le [volume Master actuel](https://github.com/s3boun3t/ae9_build/blob/bb232128326ab991e97d446e344d709ce6ae21bb/driver/ca0132/ca0132.c#L6784) passe par le mélangeur d'amplification HDA, avec le DSP à gain unitaire. Il n'applique plus une seconde courbe Windows et ne règle pas le volume courant en écrivant systématiquement les registres de volume des DAC.
+- L'affichage ACM reflète le gain effectif, avec un plafond ALSA à 0 dB. Les anciennes valeurs DAC `0x31` ou `0x1E` sont des états de capture/init ; elles ne constituent pas un niveau de test sûr ni la consigne courante du curseur Mint.
+- Les transactions UART à `0xC00` ne doivent pas être comptées comme autant d'écritures de configuration ES9038. La précédente piste « environ 18 000 écritures DAC manquantes » mélangeait les transports.
+- La sortie casque a été validée sur la machine de référence. Cela ne valide pas à elle seule les sorties RCA, le multicanal, les filtres, les très hautes fréquences ou tous les bits des tableaux.
+
+Les tables ci-dessous restent consultables comme archive datée. Les valeurs qui n'ont pas de preuve de capture ou de documentation identifiée restent à confirmer avant toute écriture matérielle. L'[accueil](home) indique la version publiée et les limites des essais.
+
+---
+
+<details>
+<summary>Archive originale de mars-avril 2026 — interprétations historiques, ne pas utiliser comme procédure actuelle</summary>
+
+# DAC Register Map — AE-9 Driver Reference
+
 **Last updated:** 1er avril 2026 (session soir Opus)
 
 The AE-9 PCIe card contains **two DAC chips**, both accessed via CA0113 MMIO bridge
@@ -197,3 +219,5 @@ then mode 5 (0x800005) to write the new value.
 - `AE9_ACM_PROTOCOL_updated.md` — CA0113 command protocol
 - `ca0132.c` — CA0113 boot command sequence
 - PCB photo analysis (1er avril 2026) — DAC chip identification
+
+</details>

@@ -1,154 +1,142 @@
-# AE-9 Linux Driver — Project Wiki
+# Creative Sound Blaster AE-9 sous Linux
 
-Native Linux support for the Creative Sound Blaster AE-9 (PCI 1102:0010, SSID 1102:0071).
+**État documentaire : 3 novembre 2026.**
 
-**Hardware:** Dual CA0132 codec (D1+D2) · ESS ES9038Q2M + SABRE9006AS DACs · ACM breakout box (analog only)  
-**Target:** Mainline kernel submission  
-**Base file:** `ca0132.c` (out-of-tree module)  
-**Kernel:** 6.19.9-x64v3-xanmod1 (clang-19)  
-**GitHub:** [Repository](https://github.com/s3boun3t/ae9_build) · [Project Board](https://github.com/s3boun3t/ae9_build/projects)
+Ce projet développe une prise en charge Linux de la Creative Sound Blaster AE-9,
+PCI `1102:0010`, sous-système `1102:0071`, à partir du pilote CA0132 existant.
+La carte comporte un codec principal D1 et un codec secondaire D2 ; le boîtier
+externe ACM est distinct de ces codecs.
 
----
+**La sortie casque ACM fonctionne sur la configuration de référence.**
+Le silence décrit dans les anciennes pages de mars-avril n'est plus le statut
+général du projet. Ces pages restent accessibles comme archives d'investigation.
 
-## Current Status
+## Version publiée et configuration de référence
 
-🔴 **Silence — DSP DMA ch1/ch2 gelés.** DSP reçoit audio (ch0 avance), firmware tourne (DBGCTL change), mais ne produit aucune sortie. ch1 (DSP→DAC) et ch2 (DSP→I2S) gelés à 0x00010001. ACTIVE=0 (firmware ne l'active jamais).
+- Dépôt : [s3boun3t/ae9_build](https://github.com/s3boun3t/ae9_build).
+- Référence de cette page : [`bb232128326ab991e97d446e344d709ce6ae21bb`](https://github.com/s3boun3t/ae9_build/commit/bb232128326ab991e97d446e344d709ce6ae21bb),
+  variante `hpauto5-displayui1`, dérivée de
+  [DarkNikGr `f33f44c`](https://github.com/DarkNikGr/sb-ae9/tree/f33f44c7c49d127aff3d9e9133a8ab51732b9966).
+- Sources : `driver/ca0132/` et `driver/hda-core/` ; l'ancien répertoire `build/`
+  n'est plus le chemin de compilation.
+- Configuration de validation initiale : Linux Mint 22.3, XanMod
+  `7.2.14-x64v3-xanmod1`, LLVM 21, Ryzen 7 5700X3D, ASUS B550-A et pont Tundra Tsi381.
+- Il s'agit de modules externes en développement. Leur publication ne vaut
+  ni intégration au noyau officiel ni compatibilité certifiée avec tous les noyaux.
 
-**Découverte clé (11 avril) :** cfg0/cfg1/cfg2 sont fixés pendant le firmware download et ne changent **jamais** quel que soit les modifications post-DSP. pcm_prepare éliminé comme cause (test `if(0&&...)` = résultat identique). Le problème est 100% dans l'init boot.
+## Ce qui est établi, et dans quel périmètre
 
-### Ce qui fonctionne ✅
+| Fonction | État de la version publiée |
+|---|---|
+| Son au casque sur l'ACM | Confirmé par écoute sur la machine de référence. |
+| Volume et muet ACM ↔ Mint | Confirmés avec le mélangeur matériel actif et le contrôle partagé `Headphone+LO`. |
+| Insertion/retrait du casque | Bascule vers `Headphone` à l'insertion et `Speakers` au retrait observée. Cela ne constitue pas une validation audible de toutes les sorties. |
+| Échelle de volume | Gain HDA et décibels ALSA alignés, plafond à 0 dB ; −90 dB représente environ 3,2 % dans l'échelle de Mint, distinct du muet. |
+| Affichage ACM depuis Mint | Amélioration confirmée avec `displayui1`. Des retards résiduels, jusqu'à environ 696 ms dans l'essai documenté, subsistent. |
+| Premier mouvement de molette | Un délai reste possible. Les optimisations locales suivantes ne sont pas incluses dans la référence publiée ici. |
+| Micro/capture et What U Hear | Chemins présents dans le code, mais non qualifiés comme fonctionnalités utilisables par les validations de publication. Une capture qui se termine ne prouve pas une voix intelligible ni son intégration dans Mint. |
+| Sorties RCA, multicanal, S/PDIF, veille/reprise | Pas de validation complète sur la machine de référence dans ce lot. |
+| Autres cartes Creative et autres noyaux | Préservation recherchée ; absence de campagne matérielle de non-régression complète. |
 
-- DSP firmware téléchargé et exécuté (ctefx-desktop.bin, vérifié identique à Windows)
-- CA0113 handshake + 50+ commandes DAC avec 0x860=1
-- Streams configurés : 0x05 (HDA→DSP), 0x0C (DSP→DAC), 0x14 (aux), 0x18 (DSP→I2S)
-- CORB Normal Mode entièrement décodé (10-11 avril) : valeurs identiques à Windows
-- ACM init I2C complet (29 paquets) + keepalive GPIO4/GPIO5
-- HDA DMA ch0 fonctionne (LPIB avance, DSP reçoit les données)
-- Pin controls : NID 0x10=0xC0 (HP actif), NID 0x0B/0x0F=OFF (confirmé CORB t32)
-- ASI init cycle ajouté (SET_PROC_STATE 0x83, ASI=0, exram 0xFA92 RET patch)
-- Stream 0x18 dest=0xD0, HCI descriptors=0x0001F101/0x00014004 (corrigés CORB)
-- MASTERCONTROL 0x80/0x00 = FLOAT_ONE (Normal Mode, corrigé CORB t12)
+### Mélangeur matériel et ancienne règle de dépannage
 
-### Ce qui ne fonctionne pas ❌
+Dans une configuration PipeWire/WirePlumber standard, il n'est pas nécessaire
+d'ajouter une règle de volume spécifique pour ce point. Si une ancienne installation
+force `api.alsa.soft-mixer=true`, elle garde le volume et le muet en logiciel :
+les changements Mint ne sont alors pas transmis au mélangeur matériel.
 
-- **ACTIVE=0** — le firmware DSP ne passe jamais ACTIVE de 0 à non-zero
-- ch1/ch2 XFRCNT gelés à 0x00010001
-- ASI readback = 0x08 (jamais 0x0F malgré les writes et le patch 0xFA92)
-- 0xC14=0x61 pendant le playback (Windows=0x40) — bit 5 (0x20) Linux-only
-- 0xC0C=0x03 (pas de RUN bit) — write de 0x83 fonctionne à l'init mais retombe
-- 18,492 écritures I2C sous Windows vs ~30 dans notre driver
-- SCP mod=0x96 req=0x6c/0x09 échouent au boot (SCP GET broken sur tous les CA0132)
+Pour la synchronisation essayée ici, cette ancienne option a été remise à
+`false`. Cela concerne les configurations qui conservaient le contournement ;
+le pilote noyau ne modifie pas les fichiers de la session.
+[Référence PipeWire](https://pipewire.pages.freedesktop.org/pipewire/page_man_pipewire-props_7.html).
 
----
+## Compilation : cible documentée uniquement
 
-## Hypothèses éliminées (32 tests)
+Le dépôt contient les deux modules, leurs en-têtes et Makefiles, `dkms.conf`,
+la licence et le README. Il ne distribue pas l'installateur, les scripts de
+session/reprise, l'interface graphique ou les outils de diagnostic de DarkNikGr.
 
-| # | Test | Résultat | Session |
-|---|------|----------|---------|
-| 1 | HCI 0x189024=0x00058000 | Pas d'effet | 23 mars |
-| 2 | Forcer DSP DMA ACTIVE=7 | DSP sort silence | 23+29 mars |
-| 3 | Engine reset + sync après boot | Sync ne récupère pas | 28 mars |
-| 4 | Skip effects loop | Silence | 28 mars |
-| 5 | Effects FLOAT_ZERO disable | ch1/ch2 gelés | 29 mars |
-| 6 | Effects FLOAT_ONE pass-through | ch1/ch2 gelés | 29 mars |
-| 7 | FLOAT_ONE→FLOAT_EIGHT MASTERCONTROL | ch1/ch2 gelés | 29 mars |
-| 8 | Stream tag=1 (hda-verb live) | Pas la cause | 29 mars |
-| 9 | 7 faux PLL_PMU | Casse DSP download | 29 mars |
-| 10 | Boot-time stream 0x05 reconfigure | Deadlock | 29 mars |
-| 11 | Modules 0x80/0x95/0x47 SCP | ch1/ch2 gelés | 31 mars |
-| 12 | select_out 0x96 crossover freqs | ch1/ch2 gelés | 31 mars |
-| 13 | xram[0x1316/0x1318] flags | Pas d'effet | 31 mars |
-| 14 | D2 pour audio casque | D2 = SPDIF only | 1er avril |
-| 15 | SCP GET comme diagnostic | Broken on ALL cards | 1er avril |
-| 16 | mmio_init_ae9 vs ae5 | Pas la cause | 1er avril |
-| 17 | CODEC_RESET / SFR 0x93 / SFR 0x90 | Pas d'effet | 1er avril |
-| 18 | Firmware ctefx.bin vs ctefx-desktop.bin | Pas d'effet | 1er avril |
-| 19 | Keepalive "Acm1" heartbeat 52 pkt/s | ch1/ch2 gelés | 3 avril |
-| 20 | SCP_TRIGGER (0x0200/0x0402/0x0200) | ch1/ch2 gelés | 3 avril |
-| 21 | PLAY_ENHANCEMENT=1 (SBX mode) | ch1/ch2 gelés, LED SBX inchangée | 4 avril |
-| 22 | Firmware identité (CtxHda.sys extraction) | Même code DSP (142 bytes footer diff) | 4 avril |
-| 23 | BAR2 writes vs Windows | Toutes identiques (VFIO boot 2.6M lignes) | 4 avril |
-| 24 | Format 8ch→2ch NID 0x02 (0x47→0x41→0x31) | Pas d'effet | 4 avril |
-| 25 | NID headphone 0x0F→0x10 | Corrigé (CORB t32) — pas d'effet DMA | 11 avril |
-| 26 | FLOAT_THREE→FLOAT_ONE 0x80/0x00 | Corrigé (CORB t12) — pas d'effet DMA | 11 avril |
-| 27 | Stream 0x18 dest 0xD1→0xD0 | Corrigé (CORB + AE-7) — pas d'effet DMA | 11 avril |
-| 28 | HCI descriptors 0xF100→0xF101, 0x8005→0x14004 | Corrigé (CORB t12) — pas d'effet DMA | 11 avril |
-| 29 | ASI init cycle (0x83 + ASI=0 + exram 0xFA92 RET) | Ajouté (AE-7) — pas d'effet DMA | 11 avril |
-| 30 | chipio_write(0x18B008, 0xF0) dans pcm_prepare | Ajouté (CORB t32) — pas d'effet DMA | 11 avril |
-| 31 | pcm_prepare AE-9 block désactivé (240 lignes) | Résultat identique → pas le bug | 11 avril |
-| 32 | CORB "verbs inconnus" (0x090/0x100/0x3F1/0x400) | = chipio_write() 16-bit param overflow, déjà dans driver | 11 avril |
-
----
-
-## Découvertes confirmées
-
-### CORB Normal Mode (10-11 avril)
-- **CORB playback = ALL ZEROS** — Windows n'envoie rien pendant le playback, le DSP est autonome
-- **"Verbs inconnus"** dans le CORB (0x090/0x100/0x3F1/0x400) = chipio_write() avec param 16-bit qui déborde dans le champ verb
-- Pin controls Windows : NID 0x0B=OFF, NID 0x0F=OFF, **NID 0x10=0xC0** (HP actif)
-- Format : NID 0x02 SET_STREAM_FORMAT 0x0035 (6ch 48kHz 32bit)
-- MASTERCONTROL 0x80/0x00 = FLOAT_ONE (Normal Mode), pas FLOAT_THREE (Direct Mode)
-
-### DMA (11 avril — définitif)
-- **cfg0/cfg1/cfg2 sont immuables** — fixés pendant le firmware download, ne changent jamais
-- **pcm_prepare n'est pas le bug** — désactivé entièrement, résultat identique
-- **Le problème est 100% dans l'init boot** (ae9_setup_defaults / ae9_post_dsp_asi_setup)
-
-### Firmware
-- `ctefx-desktop.bin` (655,856 bytes) = même code que Windows (vérifié extraction CtxHda.sys)
-- Partagé entre SBZ, AE-5, AE-7 et AE-9
-
-### Hardware
-- **ES9038Q2M** (2ch, group 0x48) sur carte PCIe — Front + HP
-- **SABRE9006AS** (8ch, group 0x49) sur carte PCIe — Surround RCA
-- **ACM = pas de DAC** — reçoit l'audio analogique via HDMI
-- **IDT TSI381** = PCIe-to-PCI bridge chip
-- Codename interne : "Malcolm 5.1" (CtxHdC64.dll)
-
-### CA0113 / bit 16
-- Bit 16 de 0x20c set par le 8051 au premier HDA verb → commandes CA0113 group 0x48/0x49 échouent silencieusement
-- Solution : envoyer les commandes DAC dans le bloc post-handshake, AVANT tout HDA verb
-
-### I2C (11 avril)
-- Windows fait **18,492 écritures I2C** à 0xC00 pendant le boot (config DAC ES9038Q2M + ACM MIDI SysEx heartbeat)
-- Notre driver fait ~30 écritures I2C — piste non explorée
-
----
-
-## Prochaines étapes
-
-### Priorité HAUTE
-1. **Comparer `dspload_image()` AE-7 vs AE-9** — seul code qui s'exécute avant les post-DSP et qui pourrait expliquer les cfg figés
-2. **Capturer DSPDMAC ACTIVE sous Windows pendant le playback** — à quel moment ACTIVE passe de 0 à non-zero ?
-3. **Reproduire les premières séquences I2C Windows** — les 18K écritures I2C sont une piste majeure non explorée
-
-### Priorité MOYENNE
-4. **Ajouter les étapes AE-7 manquantes** : chipio_8051_write_direct(0x93,0x10), chipio_set_control_param(3,3), cycle ASI 0→4→7
-
-### Priorité BASSE
-
-5. Essayer QUIRK_AE7 sur hardware AE-9 (test diagnostique)
-
----
-
-## Build & Test
+Depuis un terminal, avec les en-têtes de XanMod 7.2.14 et LLVM 21 disponibles :
 
 ```bash
-# Build (xanmod 6.19, clang-19)
-cd ~/ae9_build && make -C /lib/modules/6.19.9-x64v3-xanmod1/build M=$(pwd)/build modules \
-  CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 STRIP=llvm-strip-19 \
-  OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 READELF=llvm-readelf-19 \
-  HOSTCC=clang-19 HOSTCXX=clang++-19 LLVM=1 LLVM_IAS=1
+git clone https://github.com/s3boun3t/ae9_build.git
+cd ae9_build
+test "$(uname -r)" = "7.2.14-x64v3-xanmod1"
+test -d /lib/modules/7.2.14-x64v3-xanmod1/build
+make -C driver/hda-core KDIR=/lib/modules/7.2.14-x64v3-xanmod1/build LLVM=-21
+make -C driver/ca0132 KDIR=/lib/modules/7.2.14-x64v3-xanmod1/build LLVM=-21
+```
 
-# Install
-sudo rm -f /lib/modules/6.19.9-x64v3-xanmod1/kernel/sound/hda/codecs/snd-hda-codec-ca0132.ko.zst
-sudo cp build/snd-hda-codec-ca0132.ko /lib/modules/6.19.9-x64v3-xanmod1/kernel/sound/hda/codecs/
-sudo depmod 6.19.9-x64v3-xanmod1 && sudo poweroff
+Résultats attendus : `driver/hda-core/snd-hda-core.ko` et
+`driver/ca0132/snd-hda-codec-ca0132.ko`. Ces commandes ne les installent pas.
 
-# Test audio (6ch, regenerate WAV after each boot)
-sox -n -r 48000 -b 32 -c 6 /tmp/test6ch.wav synth 30 sine 440
-aplay -D hw:0,0 /tmp/test6ch.wav
+Une autre cible nécessite une vérification spécifique des en-têtes privés HDA
+et de l'ABI. L'ajout de `share_spdif_kctl` à `hda_multi_out` a corrigé un
+chevauchement de structure sur la cible étudiée ; la compilation seule
+n'établit pas cette compatibilité.
 
-# Diagnostic
-sudo dmesg | grep -E "ACTIVE|ch1=|scp msg|pin 0x|DIAG" | head -20
+### Firmware
 
+Le code prévoit `ctefx-desktop.bin`, avec repli sur `ctefx.bin`, ainsi que
+l'overlay `ae9-dsp-output-overlay.bin` de 432 octets. Les firmwares propriétaires
+ne sont pas redistribués par ce dépôt.
+Voir les [instructions et sources d'origine de DarkNikGr](https://github.com/DarkNikGr/sb-ae9/tree/f33f44c7c49d127aff3d9e9133a8ab51732b9966).
+
+### Installation et essais
+
+Il n'existe pas encore ici de procédure d'installation générique qualifiée pour
+toutes les distributions et tous les noyaux. Le cœur HDA est partagé avec les
+autres périphériques audio : un remplacement demande une vérification de
+compatibilité et un retour arrière avec un noyau/module connu fonctionnel.
+
+Les anciennes commandes de suppression d'un module compressé, d'installation
+dans les chemins du noyau 6.19 ou de lecture via `hw:0,0` appartiennent aux
+archives. Elles ne constituent pas la procédure courante.
+
+La capture principale est masquée par défaut dans la source publiée ;
+`ae9_capture` et `ae9_mic` valent 0 par défaut. Leur activation relève d'un
+protocole séparé, compte tenu des gels rapportés historiquement.
+
+## Publication et travaux locaux ne sont pas identiques
+
+Des écoutes sans `iommu=pt` ont réussi dans des essais locaux. Un cœur HDA
+à portée PCI (`pci1`) et une optimisation d'émission de la requête molette
+(`knobtx1`) ont ensuite été essayés séparément. Une variante pour les boutons
+(`buttontx1`) était encore en préparation lors de cette relecture.
+
+**Ces changements ne figurent pas dans la référence GitHub `bb23212` ci-dessus.**
+Les essais locaux ne permettent pas de garantir universellement le fonctionnement
+sans `iommu=pt`, la capture, la veille ou la stabilité à long terme.
+
+## Étapes déjà publiées
+
+| Changement | Commit |
+|---|---|
+| Import des sources DarkNikGr, contenu minimal | [`86e70b0`](https://github.com/s3boun3t/ae9_build/commit/86e70b0712d5d619e8f56e9c7d40067d87a1f305) |
+| Adaptation ABI pour XanMod 7.2.14 | [`aef878a`](https://github.com/s3boun3t/ae9_build/commit/aef878a37e6f2860136a2237e825e64c4605d70d) |
+| Bascule automatique du casque | [`9925425`](https://github.com/s3boun3t/ae9_build/commit/99254256d17cd9814b69efd4630e316da06782dd) |
+| Contrôles partagés casque/ligne et muet | [`1343ebc`](https://github.com/s3boun3t/ae9_build/commit/1343ebc195c6bd311a9d8ef88fff49da764f5b1a) |
+| Gain ALSA et affichage du volume | [`da1e462`](https://github.com/s3boun3t/ae9_build/commit/da1e462f78c50ee789ab08682da70962f57ee3e8) |
+| Rafraîchissement de l'affichage ACM | [`bb23212`](https://github.com/s3boun3t/ae9_build/commit/bb232128326ab991e97d446e344d709ce6ae21bb) |
+
+## Références et archives du wiki
+
+Les références techniques s'ouvrent désormais par une relecture datée. Leurs
+anciennes tables et captures sont conservées dans une section d'archive repliable.
+
+- [Protocole ACM : UART, trames, commandes et détection casque](AE9_ACM_PROTOCOL.md)
+- [Architecture DSP, ChipIO et intégration HDA](DSP-%26-ChipIO-Architecture)
+- [DAC ES9038Q2M et SABRE9006 : portée des anciennes tables](ES9038Q2M-Register-Map)
+- [Captures CORB combinées de mars-avril](AE-9_CORB_Verbs_Analysis)
+- [Première analyse CORB Direct Mode du 16 mars](AE%E2%80%909_CORB_Verbs_Analysis)
+- [Comparaison Windows/Linux du 4 avril](Windows_vs_Linux_Init_Comparison)
+- [Analyse initiale du fichier INF](Analyse-des-fichiers-driver-creativ...)
+- [Révision de l'analyse INF du 27 mars](Creative-oem19.inf-Analysis)
+- [Analyse des fichiers du package Windows](Analyse-des-fichiers-driver-creative-Windows)
+- [Compte rendu du 16 mars](driver_status_16032026)
+- [Compte rendu du 22 mars](driver_status_22032026%282%29)
+- [Ancienne page d'accueil d'avril, conservée pour historique](Archive-accueil-avril-2026)
+
+Les traces Windows restent des observations liées à une version et à un scénario.
+Les noms de registres, mappings de prises et hypothèses de causalité non prouvés
+ne doivent pas être transformés en recettes d'écriture matérielle.
