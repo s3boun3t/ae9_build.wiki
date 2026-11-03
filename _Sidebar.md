@@ -15,7 +15,7 @@
 - [Fichiers du package Windows](Analyse-des-fichiers-driver-creative-Windows)
 - [Session du 16 mars](driver_status_16032026)
 - [Session du 22 mars](driver_status_22032026%282%29)
-- [Ancien accueil d'avril](Archive-accueil-avril-2026)
+
 
 ### Code
 - [Dépôt ae9_build](https://github.com/s3boun3t/ae9_build)
